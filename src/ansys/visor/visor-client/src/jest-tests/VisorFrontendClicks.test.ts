@@ -9,13 +9,24 @@ import { deliveredPart, deliveredScene } from './deliveredSceneFixture.ts';
  * click.  In part mode it asks the renderer for a part pick and tells every
  * viewer-clicked listener the picked node; a click while a part pick is
  * running is dropped.  Outside part mode it runs a geometry pick and asks for
- * no part pick.
+ * no part pick; only the latest geometry pick highlights and reaches the
+ * geometry-picked listeners, and a mode change or release makes a geometry
+ * pick in flight stale.
  *
  * The renderer is a double whose part pick reports node 7; the scene holds
  * one part, node 7.  Expected values are hand-written literals.
  */
 
 const CLICK: CanvasClick = { normX: 0.5, normY: 0.25, ctrlKey: true, shiftKey: false };
+const FIRST_VERTEX = { found: true, mode: 'vertex', position: [1, 2, 3] };
+const SECOND_VERTEX = { found: true, mode: 'vertex', position: [4, 5, 6] };
+
+/** A promise and its resolve. */
+function deferred<T>() {
+    let resolve: (value: T) => void = () => {};
+    const promise = new Promise<T>((res) => (resolve = res));
+    return { promise, resolve };
+}
 
 function makeSceneGraphNode() {
     return {
@@ -143,5 +154,73 @@ describe('VisorFrontend clicks', () => {
         expect(renderer.pickGeometryAsync.mock.calls).toEqual([[0.5, 0.25, 'vertex']]);
         expect(renderer.pickPartAsync).not.toHaveBeenCalled();
         expect(listener).not.toHaveBeenCalled();
+    });
+
+    test('of two geometry clicks resolved in reverse order, only the second highlights', async () => {
+        const { frontend, renderer, clickListener } = makeFrontend(async () => 7);
+        const first = deferred<unknown>();
+        const second = deferred<unknown>();
+        (renderer.pickGeometryAsync as jest.Mock)
+            .mockImplementationOnce(() => first.promise)
+            .mockImplementationOnce(() => second.promise);
+        frontend.setSelectionMode('vertex');
+
+        clickListener(CLICK);
+        clickListener(CLICK);
+        second.resolve(SECOND_VERTEX);
+        await settle();
+        first.resolve(FIRST_VERTEX);
+        await settle();
+
+        expect(renderer.setGeometryHighlightAsync.mock.calls).toEqual([[SECOND_VERTEX]]);
+    });
+
+    test('of two geometry clicks resolved in reverse order, only the second reaches the geometry-picked listener', async () => {
+        const { frontend, renderer, clickListener } = makeFrontend(async () => 7);
+        const first = deferred<unknown>();
+        const second = deferred<unknown>();
+        (renderer.pickGeometryAsync as jest.Mock)
+            .mockImplementationOnce(() => first.promise)
+            .mockImplementationOnce(() => second.promise);
+        const geometryListener = jest.fn();
+        frontend.addGeometryPickedListener(geometryListener);
+        frontend.setSelectionMode('vertex');
+
+        clickListener(CLICK);
+        clickListener(CLICK);
+        second.resolve(SECOND_VERTEX);
+        await settle();
+        first.resolve(FIRST_VERTEX);
+        await settle();
+
+        expect(geometryListener.mock.calls).toEqual([[SECOND_VERTEX]]);
+    });
+
+    test('a geometry pick in flight across a mode change highlights nothing', async () => {
+        const { frontend, renderer, clickListener } = makeFrontend(async () => 7);
+        const first = deferred<unknown>();
+        (renderer.pickGeometryAsync as jest.Mock).mockImplementationOnce(() => first.promise);
+        frontend.setSelectionMode('vertex');
+
+        clickListener(CLICK);
+        frontend.setSelectionMode('edge');
+        first.resolve(FIRST_VERTEX);
+        await settle();
+
+        expect(renderer.setGeometryHighlightAsync).not.toHaveBeenCalled();
+    });
+
+    test('a geometry pick in flight across release highlights nothing', async () => {
+        const { frontend, renderer, clickListener } = makeFrontend(async () => 7);
+        const first = deferred<unknown>();
+        (renderer.pickGeometryAsync as jest.Mock).mockImplementationOnce(() => first.promise);
+        frontend.setSelectionMode('vertex');
+
+        clickListener(CLICK);
+        frontend.release();
+        first.resolve(FIRST_VERTEX);
+        await settle();
+
+        expect(renderer.setGeometryHighlightAsync).not.toHaveBeenCalled();
     });
 });
