@@ -412,21 +412,44 @@ def test_pick_part_in_view_skips_an_unseen_part(renderer, hide):
 
 
 @pytest.mark.parametrize(
-    ("offset", "expected"),
-    [
-        (2, EdgePick(point_a=[-1.0, 0.0, 0.0], point_b=[1.0, 0.0, 0.0], length=2.0)),
-        (6, NoGeometryPick()),
-    ],
-    ids=["2px_hit", "6px_miss"],
+    ("x", "expected"),
+    [(240, PART_NODE_ID), (241, None)],
+    ids=["6px_hit", "7px_miss"],
 )
-def test_pick_geometry_in_view_resolves_tolerance_through_the_view(requester, publisher, offset, expected):
-    """The picker tolerance resolves through the view's 600x400 window: 2 px off a line part is a hit, 6 px is not."""
+def test_pick_part_at_reaches_a_part_within_the_radius(renderer, x, expected):
+    """At pixel scale 1 the miss radius is 6 device px: the sphere's nearest pixel is 6 px from (240, 150) and 7 px from (241, 150)."""
+    assert renderer.pick_part_at(x, 150) == expected
+
+
+_LINE_VIEW_CAMERA = VisorCameraState(
+    position=[0.0, -0.005, 9.0],
+    focal_point=[0.0, -0.005, 0.0],
+    view_up=[0.0, 1.0, 0.0],
+    clipping_range=[1.0, 20.0],
+    parallel_projection=True,
+    view_angle=30.0,
+    parallel_scale=2.0,
+)
+
+
+@pytest.mark.parametrize(
+    ("pixel_scale", "offset", "expected"),
+    [
+        (1.0, 6, EdgePick(point_a=[-1.0, 0.0, 0.0], point_b=[1.0, 0.0, 0.0], length=2.0)),
+        (1.0, 7, NoGeometryPick()),
+        (2.0, 12, EdgePick(point_a=[-1.0, 0.0, 0.0], point_b=[1.0, 0.0, 0.0], length=2.0)),
+    ],
+    ids=["6px_hit", "7px_miss", "scaled_12px_hit"],
+)
+def test_pick_geometry_in_view_reaches_a_line_within_the_radius(requester, publisher, pixel_scale, offset, expected):
+    """At 100 px per unit the line lies on the centre of row 200; the miss radius is 6 CSS px times the pixel scale."""
     source = vtkLineSource()
     source.SetPoint1(-1.0, 0.0, 0.0)
     source.SetPoint2(1.0, 0.0, 0.0)
     source.Update()
     r = _renderer_with_part(requester, publisher, source.GetOutput(), [-1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
-    view = PickView(camera_state=_VIEW_CAMERA, width=600, height=400)
+    r.set_pixel_scale(pixel_scale)
+    view = PickView(camera_state=_LINE_VIEW_CAMERA, width=600, height=400)
 
     assert r.pick_geometry_in_view(view, 300, 200 + offset, "edge") == expected
 
