@@ -249,6 +249,28 @@ class VisorLocalRenderer(VtkPipelineRenderer):
         """Push current VTK object state to the wasm client via ``LocalView.update()`` without re-rendering."""
         self._local_view.update()
 
+    def republish_part_pipeline_data(self, node_id: int) -> None:
+        """Re-serialize in-place point/cell array edits for one part through the existing publish hooks.
+
+        Used after registry writes that copy into an existing ``vtkDataSet`` without
+        replacing the pipeline.  Does not call ``RenderWindow.Render``.
+        """
+        pipe = self._pipelines.get(node_id)
+        if pipe is None:
+            logger.debug(
+                "republish_part_pipeline_data: no pipeline for node %s; skipping.", node_id
+            )
+            return
+        in_data = pipe.base_algorithm.GetInput()
+        if in_data is not None:
+            self._publish_object(in_data)
+        pipe.base_algorithm.Update()
+        output = pipe.base_algorithm.GetOutputDataObject(0)
+        if output is not None:
+            self._publish_object(output)
+        pipe.mapper.Modified()
+        self._publish_part_mapper(node_id)
+
     def push_without_rebuild(self) -> None:
         """Push the whole render window to the wasm client as data only, so its frontend is not rebuilt; renders nothing.
 

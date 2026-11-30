@@ -128,3 +128,7 @@ class VisorVTKParaview(VisorVTK):
     def update_variables(self, dataset_id: int, variables: list[dict[str, Any]]) -> None:
         """Raise UnsupportedInModeError: pvserver holds its own copy of the arrays."""
         raise UnsupportedInModeError("update_variables is not supported in PARAVIEW mode")
+
+    def set_time_step(self, dataset_id: int, step: int) -> None:
+        """Raise UnsupportedInModeError: pvserver time steps are not wired in PARAVIEW mode yet."""
+        raise UnsupportedInModeError("set_time_step is not supported in PARAVIEW mode")
