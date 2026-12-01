@@ -24,4 +24,14 @@ your system. You can download the latest version of Python from the official
 in the Ansys Solution Application Framework documentation.
 
 
+Graphics hardware
+*****************
+
+In SERVER and PARAVIEW rendering modes, VISOR renders on the server's GPU, not on the machine that runs the browser.
+On large models, rendering and picking will be faster on a machine with a discrete GPU than on a machine with an
+integrated GPU.
+
+On laptops and workstations with both an integrated GPU and a discrete GPU (for example, Intel graphics with an NVIDIA
+GPU) we recommend setting the discrete GPU as the preferred GPU for Python (and, for PARAVIEW mode, ``pvserver``).
+See your operating system or GPU vendor's documentation for how to do this.
 
