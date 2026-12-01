@@ -121,39 +121,95 @@ def _cell_point_ids(cells: vtkCellArray, local_ids: np.ndarray) -> tuple[np.ndar
     return lengths, connectivity[np.repeat(starts, lengths) + within].astype(np.int64)
 
 
+def _projected_xy(points: np.ndarray, world_to_display: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(display x, display y, ahead of the eye) of (N, 3) world points; x and y are meaningless where not ahead."""
+    homogeneous = _homogeneous_display(points, world_to_display)
+    w = homogeneous[:, 3]
+    ahead = w > 0.0
+    safe_w = np.where(ahead, w, 1.0)
+    return homogeneous[:, 0] / safe_w, homogeneous[:, 1] / safe_w, ahead
+
+
+def _cells_meeting(
+    cells: vtkCellArray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    ahead: np.ndarray,
+    square: tuple[float, float, float, float],
+) -> np.ndarray:
+    """Local ids of the array's cells whose projected bbox meets the square, or that have a point at or behind the eye."""
+    if not cells.GetNumberOfCells():
+        return np.empty(0, dtype=np.int64)
+    x0, x1, y0, y1 = square
+    offsets, connectivity = _offsets_connectivity(cells)
+    starts = offsets[:-1]
+    filled = np.flatnonzero(offsets[1:] > starts)
+    if not filled.size:
+        return np.empty(0, dtype=np.int64)
+    begin = starts[filled]
+    cx = xs[connectivity]
+    cy = ys[connectivity]
+    behind = ~np.logical_and.reduceat(ahead[connectivity], begin)
+    meets = (
+        (np.maximum.reduceat(cx, begin) >= x0)
+        & (np.minimum.reduceat(cx, begin) <= x1)
+        & (np.maximum.reduceat(cy, begin) >= y0)
+        & (np.minimum.reduceat(cy, begin) <= y1)
+    )
+    return filled[behind | meets]
+
+
 def candidate_cells(
     polydata: vtkPolyData, world_to_display: np.ndarray, square: tuple[float, float, float, float]
 ) -> np.ndarray:
     """Ids of cells whose projected bbox meets the square, in vtkPolyData id order (verts, lines, polys, strips); a cell with a point at or behind the eye is always a candidate."""
-    x0, x1, y0, y1 = square
-    homogeneous = _homogeneous_display(_points(polydata), world_to_display)
-    w = homogeneous[:, 3]
-    ahead = w > 0.0
-    safe_w = np.where(ahead, w, 1.0)
-    xs = homogeneous[:, 0] / safe_w
-    ys = homogeneous[:, 1] / safe_w
+    xs, ys, ahead = _projected_xy(_points(polydata), world_to_display)
     found: list[np.ndarray] = []
     first_id = 0
     for cells in _cell_arrays(polydata):
-        count = cells.GetNumberOfCells()
-        if count:
-            offsets, connectivity = _offsets_connectivity(cells)
-            starts = offsets[:-1]
-            filled = np.flatnonzero(offsets[1:] > starts)
-            if filled.size:
-                begin = starts[filled]
-                cx = xs[connectivity]
-                cy = ys[connectivity]
-                behind = ~np.logical_and.reduceat(ahead[connectivity], begin)
-                meets = (
-                    (np.maximum.reduceat(cx, begin) >= x0)
-                    & (np.minimum.reduceat(cx, begin) <= x1)
-                    & (np.maximum.reduceat(cy, begin) >= y0)
-                    & (np.minimum.reduceat(cy, begin) <= y1)
-                )
-                found.append(first_id + filled[behind | meets])
-        first_id += count
-    return np.concatenate(found) if found else np.empty(0, dtype=np.int64)
+        found.append(first_id + _cells_meeting(cells, xs, ys, ahead, square))
+        first_id += cells.GetNumberOfCells()
+    return np.concatenate(found)
+
+
+def line_candidate_cells(
+    polydata: vtkPolyData, world_to_display: np.ndarray, square: tuple[float, float, float, float]
+) -> np.ndarray:
+    """The verts and lines among candidate_cells' ids, projecting only the points those cells use."""
+    verts, lines = polydata.GetVerts(), polydata.GetLines()
+    if verts.GetNumberOfCells() + lines.GetNumberOfCells() == 0:
+        return np.empty(0, dtype=np.int64)
+    points = _points(polydata)
+    used = np.unique(np.concatenate([_offsets_connectivity(cells)[1] for cells in (verts, lines)]))
+    xs = np.zeros(len(points))
+    ys = np.zeros(len(points))
+    ahead = np.ones(len(points), dtype=bool)
+    xs[used], ys[used], ahead[used] = _projected_xy(points[used], world_to_display)
+    return np.concatenate(
+        (
+            _cells_meeting(verts, xs, ys, ahead, square),
+            verts.GetNumberOfCells() + _cells_meeting(lines, xs, ys, ahead, square),
+        )
+    )
+
+
+def bounds_meet_square(
+    polydata: vtkPolyData, world_to_display: np.ndarray, square: tuple[float, float, float, float]
+) -> bool:
+    """True when the polydata has cells and its projected bounding box meets the square, or a bounds corner is at or behind the eye.
+
+    Every cell candidate_cells keeps lies within the bounds, so a part for
+    which this is False has no candidate in the square.
+    """
+    if not polydata.GetNumberOfCells():
+        return False
+    x_min, x_max, y_min, y_max, z_min, z_max = polydata.GetBounds()
+    corners = np.array([(x, y, z) for x in (x_min, x_max) for y in (y_min, y_max) for z in (z_min, z_max)])
+    xs, ys, ahead = _projected_xy(corners, world_to_display)
+    if not ahead.all():
+        return True
+    x0, x1, y0, y1 = square
+    return bool(xs.max() >= x0 and xs.min() <= x1 and ys.max() >= y0 and ys.min() <= y1)
 
 
 @dataclass(frozen=True, eq=False)

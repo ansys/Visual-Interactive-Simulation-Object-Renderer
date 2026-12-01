@@ -487,7 +487,7 @@ class VtkPipelineRenderer(IRenderer):
         """The picker for this window's renderer."""
         return ReferencePicker(self._vtk_renderer, self._part_actors)
 
-    def _view_picker(self, renderer: vtkRenderer) -> ReferencePicker:
+    def _view_picker(self, renderer: vtkRenderer) -> IPartPicker:
         """The picker for a view renderer; the part actors need not be in it."""
         return ReferencePicker(renderer, self._part_actors)
 

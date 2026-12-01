@@ -140,7 +140,7 @@ def pipeline_instance():
                lambda self: setattr(self, "_scene_graph", MagicMock())), \
          patch("ansys.visor.viewer.vtk.scene.base.VisorStateMapper"), \
          patch("ansys.visor.viewer.vtk.scene.visor_frontend_bridge.VisorFrontendBridge") as mock_bridge_cls:
-        instance = VisorLocalScene(mock_server)
+        instance = VisorLocalScene(mock_server, schedule=MagicMock(name="schedule"))
         # Exposed so tests can assert on how VisorFrontendBridge was constructed.
         instance._test_frontend_bridge_cls_mock = mock_bridge_cls
 
@@ -311,7 +311,7 @@ def test_visorscene_constructor_runtimeerror():
     with patch("ansys.visor.viewer.renderer.local_renderer.VisorLocalRenderer",
                side_effect=RuntimeError("Init error")):
         with pytest.raises(RuntimeError, match="Failed to initialize VTK pipeline: Init error"):
-            VisorLocalScene(mock_server)
+            VisorLocalScene(mock_server, schedule=MagicMock(name="schedule"))
 
 def test_get_scene_details_none_scene_graph(pipeline_instance):
     """Test that get_scene_details raises RuntimeError when scene graph is None."""
@@ -397,7 +397,7 @@ def make_fully_mocked_visorscene():
         stack.enter_context(
             patch("ansys.visor.viewer.vtk.scene.visor_frontend_bridge.VisorFrontendBridge")
         )
-        instance = VisorLocalScene(mock_server)
+        instance = VisorLocalScene(mock_server, schedule=MagicMock(name="schedule"))
         instance._scene_graph = MagicMock()
         return instance
 
@@ -813,6 +813,110 @@ def test_set_pixel_scale_holds_the_lock_at_the_renderer_call(pipeline_instance):
     pipeline_instance.set_pixel_scale(2.0)
     assert calls == [(2.0, 1)]
     assert pipeline_instance._vtk_lock.depth == 0
+
+
+class _LocatorRendererDouble:
+    """Stands in for the renderer's locator queue: *pending* parts wait, and each build takes one."""
+
+    def __init__(self, pending: int):
+        self.pending = pending
+        self.builds = 0
+
+    @property
+    def has_pending_locators(self) -> bool:
+        return self.pending > 0
+
+    def build_next_locator(self) -> bool:
+        self.builds += 1
+        self.pending -= 1
+        return True
+
+
+def _scene_with_locator_queue(pipeline_instance, pending: int) -> tuple[_LocatorRendererDouble, list]:
+    """Give the scene a locator queue double and a schedule that records the posted steps."""
+    double = _LocatorRendererDouble(pending)
+    posted = []
+    pipeline_instance._renderer = double
+    pipeline_instance._schedule = posted.append
+    return double, posted
+
+
+def test_request_locator_step_posts_once_while_a_step_is_posted(pipeline_instance):
+    """Two requests before the posted step runs post one step."""
+    _, posted = _scene_with_locator_queue(pipeline_instance, pending=2)
+
+    pipeline_instance._request_locator_step()
+    pipeline_instance._request_locator_step()
+
+    assert len(posted) == 1
+
+
+def test_request_locator_step_posts_nothing_when_no_part_waits(pipeline_instance):
+    """No step is posted when no part waits for a locator."""
+    _, posted = _scene_with_locator_queue(pipeline_instance, pending=0)
+
+    pipeline_instance._request_locator_step()
+
+    assert posted == []
+
+
+def test_locator_steps_build_one_part_each_until_none_waits(pipeline_instance):
+    """Each posted step builds one part and posts the next while parts wait."""
+    double, posted = _scene_with_locator_queue(pipeline_instance, pending=3)
+
+    pipeline_instance._request_locator_step()
+    ran = 0
+    while ran < len(posted):
+        posted[ran]()
+        ran += 1
+
+    assert double.builds == 3
+    assert len(posted) == 3
+
+
+def test_locator_step_builds_under_the_scene_lock(pipeline_instance):
+    """The build runs with the scene lock held."""
+    double, posted = _scene_with_locator_queue(pipeline_instance, pending=1)
+    pipeline_instance._vtk_lock = LockSpy()
+    depths = []
+    build = double.build_next_locator
+    double.build_next_locator = lambda: (depths.append(pipeline_instance._vtk_lock.depth), build())[1]
+
+    pipeline_instance._request_locator_step()
+    posted[0]()
+
+    assert depths == [1]
+
+
+def test_add_dataset_posts_a_locator_step(pipeline_instance):
+    """Adding a dataset posts one locator build step."""
+    pipeline_instance._renderer.has_pending_locators = True
+    metadata = SimpleNamespace(
+        name="test_model", unit="m", file_path=None, metadata_path=None, state=SimpleNamespace(partProperties={}),
+    )
+
+    pipeline_instance.add_dataset(dummy_dataset(), metadata)
+
+    pipeline_instance._schedule.assert_called_once_with(pipeline_instance._build_locator_step)
+
+
+def test_pick_part_in_view_posts_a_locator_step(pipeline_instance):
+    """A pick posts a locator build step, so a part found stale at pick time is rebuilt."""
+    pipeline_instance._renderer.has_pending_locators = True
+    pipeline_instance._renderer.pick_part_in_view.return_value = 7
+
+    pipeline_instance.pick_part_in_view(MagicMock(name="view"), 31, 17)
+
+    pipeline_instance._schedule.assert_called_once_with(pipeline_instance._build_locator_step)
+
+
+def test_pick_geometry_in_view_posts_a_locator_step(pipeline_instance):
+    """A geometry pick posts a locator build step, so a part found stale at pick time is rebuilt."""
+    pipeline_instance._renderer.has_pending_locators = True
+
+    pipeline_instance.pick_geometry_in_view(MagicMock(name="view"), 31, 17, "vertex")
+
+    pipeline_instance._schedule.assert_called_once_with(pipeline_instance._build_locator_step)
 
 
 # ---------------------------------------------------------------------------

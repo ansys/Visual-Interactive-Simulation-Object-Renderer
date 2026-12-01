@@ -37,7 +37,9 @@ class VisorVTKLocal(VisorVTK):
         """Wire up the CLIENT scene, and LocalApp."""
         dark_mode = self._dark_mode if self._dark_mode is not None else settings.default_dark_mode
 
-        self._scene = VisorLocalScene(self.server, dark_mode=dark_mode)
+        self._scene = VisorLocalScene(
+            self.server, dark_mode=dark_mode, schedule=self._server_manager.async_runner.call_soon
+        )
 
         self._trame_app = LocalApp(
             self.server,
