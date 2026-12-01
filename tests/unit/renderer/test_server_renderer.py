@@ -1,9 +1,11 @@
 """
 Unit tests for ServerRenderer.
 
-Every test builds a real ServerRenderer (an off-screen VTK window that is
-never rendered) with a recording frame requester and a recording record
-publisher.  Expected values are hand-written literals.
+Every test builds a real ServerRenderer (an off-screen VTK window) with a
+recording frame requester and a recording record publisher.  The window is
+never rendered, except where a part-pick test draws it first so the pick
+takes the hardware-selection path.  Expected values are hand-written
+literals.
 """
 
 from __future__ import annotations
@@ -220,6 +222,7 @@ class _ObservedServerRenderer(ServerRenderer):
 
 
 def test_never_renders(requester, publisher):
+    """No write renders the window, and neither does a part pick on a window that has never been drawn."""
     r = _ObservedServerRenderer((0.2, 0.4, 0.6), requester, publisher)
     _register_part(r)
     r.reset_camera(PART_BOUNDS)
@@ -299,6 +302,7 @@ def test_annotation_is_none(renderer):
     ids=["hit", "miss"],
 )
 def test_pick_part_at_hit_and_miss(renderer, x, y, expected):
+    renderer.render_window.Render()
     assert renderer.pick_part_at(x, y) == expected
 
 
@@ -320,7 +324,50 @@ def test_pick_part_at_skips_the_outline(renderer, outline_bounds, x, y, expected
     renderer.set_bounding_box_visibility(True)
     renderer.update_actor_count(1)
     assert _outline_actor(renderer).GetVisibility() == 1
+    renderer.render_window.Render()
     assert renderer.pick_part_at(x, y) == expected
+
+
+def test_pick_part_at_on_a_drawn_window_is_one_selection_render(requester, publisher):
+    """A part pick on a drawn window renders it once more: the selection pass."""
+    r = _ObservedServerRenderer((0.2, 0.4, 0.6), requester, publisher)
+    _register_part(r)
+    r.reset_camera(PART_BOUNDS)
+    r.render_window.Render()
+    assert r.render_starts == 1
+
+    assert r.pick_part_at(150, 150) == PART_NODE_ID
+    assert r.render_starts == 2
+
+
+def test_pick_part_at_on_a_drawn_window_requests_no_frame_and_keeps_the_camera(renderer, requester):
+    # A record of its own: sync_camera stores it by identity, and the
+    # set_projection write mutates a shared one in place.
+    renderer.sync_camera(
+        VisorCameraState(
+            position=[0.0, 0.0, 9.0],
+            focal_point=[0.0, 0.0, 0.0],
+            view_up=[0.0, 1.0, 0.0],
+            clipping_range=[1.0, 20.0],
+            parallel_projection=False,
+            view_angle=25.0,
+            parallel_scale=3.0,
+        )
+    )
+    renderer.render_window.Render()
+    requester.count = 0
+
+    assert renderer.pick_part_at(150, 150) == PART_NODE_ID
+    assert requester.count == 0
+    assert renderer._read_pipeline_camera().model_dump(by_alias=True) == {
+        "position": [0.0, 0.0, 9.0],
+        "focalPoint": [0.0, 0.0, 0.0],
+        "viewUp": [0.0, 1.0, 0.0],
+        "clippingRange": [1.0, 20.0],
+        "parallelProjection": False,
+        "viewAngle": 25.0,
+        "parallelScale": 3.0,
+    }
 
 
 def _renderer_with_part(requester, publisher, dataset, bounds) -> ServerRenderer:
@@ -422,6 +469,7 @@ def test_pick_part_in_view_skips_an_unseen_part(renderer, hide):
 )
 def test_pick_part_at_reaches_a_part_within_the_radius(renderer, x, expected):
     """At pixel scale 1 the miss radius is 6 device px: the sphere's nearest pixel is 6 px from (240, 150) and 7 px from (241, 150)."""
+    renderer.render_window.Render()
     assert renderer.pick_part_at(x, 150) == expected
 
 
