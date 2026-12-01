@@ -259,6 +259,10 @@ def test_set_background_rgb_sets_background_rgb(renderer):
     assert renderer.background_rgb == (0.25, 0.5, 0.75)
 
 
+def test_interactor_picker_casts_at_zero_tolerance(renderer):
+    assert renderer._render_window_interactor.GetPicker().GetTolerance() == 0.0
+
+
 def test_cross_section_visibility_turns_widget_on(renderer):
     renderer.set_cross_section_visibility(True)
     assert renderer._cross_section_widget.is_on is True

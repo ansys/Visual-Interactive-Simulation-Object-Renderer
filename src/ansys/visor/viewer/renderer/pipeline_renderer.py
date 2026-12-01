@@ -46,9 +46,6 @@ if TYPE_CHECKING:
 
 logger = VisorDefaultLogger(__name__)
 
-PART_PICK_TOLERANCE: float = 0.005
-"""Cell-picker tolerance, as a fraction of the render-window diagonal."""
-
 
 class VtkPipelineRenderer(IRenderer):
     """Owns the VTK renderer, window, interactor, widgets and per-node pipelines, and writes part, camera and widget state through them."""
@@ -588,7 +585,7 @@ class VtkPipelineRenderer(IRenderer):
         interactor.SetInteractorStyle(vtkInteractorStyleTrackballCamera())
         # vtkCellPicker so GetCellId() is available on the WASM side.
         cell_picker = vtkCellPicker()
-        cell_picker.SetTolerance(PART_PICK_TOLERANCE)
+        cell_picker.SetTolerance(0.0)
         interactor.SetPicker(cell_picker)
         return interactor
 
