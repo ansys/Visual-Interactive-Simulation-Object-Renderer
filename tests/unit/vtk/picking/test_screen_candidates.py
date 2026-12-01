@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from vtkmodules.vtkCommonCore import vtkPoints
-from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+from vtkmodules.vtkCommonCore import VTK_FLOAT, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPlaneCollection, vtkPolyData
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer, vtkRenderWindow
 
 from ansys.visor.viewer.vtk.picking.screen_candidates import (
@@ -69,14 +69,19 @@ def test_world_to_display_matrix_agrees_with_vtk(parallel):
     assert _display(world_to_display_matrix(renderer), world) == pytest.approx(renderer.GetDisplayPoint(), abs=1e-9)
 
 
-def _polydata(points, verts=(), lines=(), polys=()):
+def _polydata(points, verts=(), lines=(), polys=(), strips=()):
     """Polydata with these points and cells; each cell is a tuple of point ids."""
     vtk_points = vtkPoints()
     for point in points:
         vtk_points.InsertNextPoint(*point)
     polydata = vtkPolyData()
     polydata.SetPoints(vtk_points)
-    for setter, cells in ((polydata.SetVerts, verts), (polydata.SetLines, lines), (polydata.SetPolys, polys)):
+    for setter, cells in (
+        (polydata.SetVerts, verts),
+        (polydata.SetLines, lines),
+        (polydata.SetPolys, polys),
+        (polydata.SetStrips, strips),
+    ):
         array = vtkCellArray()
         for cell in cells:
             array.InsertNextCell(len(cell), cell)
@@ -181,3 +186,41 @@ def test_candidates_target_of_every_cell_maps_cells_to_themselves():
     target = PickTarget.candidates(4, _actor(polydata), np.array([0, 1], dtype=np.int64))
 
     assert [target.part_cell_id(0), target.part_cell_id(1)] == [0, 1]
+
+
+def test_candidates_target_cells_match_the_part_cells():
+    """Part cells 1 (vert), 3 (line), 5 (poly) and 6 (strip) of seven: the target holds just those, in order, on just their eight points, in float32."""
+    polydata = _polydata(
+        [(float(k), 10.0 + k, 0.5 * k) for k in range(10)],
+        verts=[(0,), (1,)],
+        lines=[(1, 2), (2, 3)],
+        polys=[(3, 4, 5), (5, 6, 7, 8)],
+        strips=[(6, 7, 8, 9)],
+    )
+    actor = _actor(polydata)
+    planes = vtkPlaneCollection()
+    planes.AddItem(vtkPlane())
+    actor.GetMapper().SetClippingPlanes(planes)
+
+    target = PickTarget.candidates(4, actor, np.array([1, 3, 5, 6], dtype=np.int64))
+
+    subset = target.actor.GetMapper().GetInput()
+    assert isinstance(target.actor.GetMapper(), vtkPolyDataMapper)
+    assert target.actor.GetMapper().GetClippingPlanes() is planes
+    assert target.actor.GetProperty() is actor.GetProperty()
+    assert target.dataset is polydata
+    assert [target.part_cell_id(i) for i in range(4)] == [1, 3, 5, 6]
+    assert subset.GetPoints().GetDataType() == VTK_FLOAT
+    assert subset.GetNumberOfPoints() == 8
+    counts = [subset.GetNumberOfVerts(), subset.GetNumberOfLines(), subset.GetNumberOfPolys(), subset.GetNumberOfStrips()]
+    assert counts == [1, 1, 1, 1]
+    cell_points = [
+        [subset.GetPoint(subset.GetCell(i).GetPointId(j)) for j in range(subset.GetCell(i).GetNumberOfPoints())]
+        for i in range(4)
+    ]
+    assert cell_points == [
+        [(1.0, 11.0, 0.5)],
+        [(2.0, 12.0, 1.0), (3.0, 13.0, 1.5)],
+        [(5.0, 15.0, 2.5), (6.0, 16.0, 3.0), (7.0, 17.0, 3.5), (8.0, 18.0, 4.0)],
+        [(6.0, 16.0, 3.0), (7.0, 17.0, 3.5), (8.0, 18.0, 4.0), (9.0, 19.0, 4.5)],
+    ]

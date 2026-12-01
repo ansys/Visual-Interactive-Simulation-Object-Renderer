@@ -18,11 +18,10 @@ from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
-from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkCommonCore import reference, vtkIdList
+from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
+from vtkmodules.vtkCommonCore import reference, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCell, vtkCellArray, vtkPolyData, vtkPolygon, vtkQuad, vtkTriangle
-from vtkmodules.vtkFiltersCore import vtkExtractCells
-from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkDataSetMapper, vtkRenderer
+from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkPolyDataMapper, vtkRenderer
 
 from ansys.visor.viewer.vtk.picking.part_cell_hit import PartCellHit
 
@@ -110,6 +109,18 @@ def _offsets_connectivity(cells: vtkCellArray) -> tuple[np.ndarray, np.ndarray]:
     return offsets, connectivity
 
 
+def _cell_point_ids(cells: vtkCellArray, local_ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(point count of each chosen cell, their point ids in cell order) as int64, slicing the raw arrays before any cast."""
+    if local_ids.size == 0:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
+    offsets = vtk_to_numpy(cells.GetOffsetsArray())
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+    starts = offsets[local_ids].astype(np.int64)
+    lengths = offsets[local_ids + 1].astype(np.int64) - starts
+    within = np.arange(lengths.sum()) - np.repeat(np.cumsum(lengths) - lengths, lengths)
+    return lengths, connectivity[np.repeat(starts, lengths) + within].astype(np.int64)
+
+
 def candidate_cells(
     polydata: vtkPolyData, world_to_display: np.ndarray, square: tuple[float, float, float, float]
 ) -> np.ndarray:
@@ -161,30 +172,45 @@ class PickTarget:
 
     @classmethod
     def candidates(cls, node_id: int, actor: vtkActor, cell_ids: np.ndarray) -> "PickTarget":
-        """A temporary actor on the extracted cells (cell_ids sorted and unique), sharing the part's property and the mapper's clipping planes."""
+        """A temporary actor on polydata of only the cells cell_ids (sorted and unique) and their points, sharing the part's property and the mapper's clipping planes."""
         dataset = cls._mapper_input(actor)
-        id_list = vtkIdList()
-        id_list.SetNumberOfIds(len(cell_ids))
-        for index, cell_id in enumerate(cell_ids):
-            id_list.SetId(index, int(cell_id))
-        extract = vtkExtractCells()
-        extract.SetInputData(dataset)
-        extract.SetCellList(id_list)
-        extract.AssumeSortedAndUniqueIdsOn()
-        extract.Update()
-        extracted = extract.GetOutput()
-        # Selecting every cell passes the input through without vtkOriginalCellIds; the ids are then cell_ids in order.
-        original = extracted.GetCellData().GetArray("vtkOriginalCellIds")
-        original_ids = np.array(cell_ids if original is None else vtk_to_numpy(original), dtype=np.int64)
-        mapper = vtkDataSetMapper()
-        mapper.SetInputData(extracted)
+        cell_ids = np.asarray(cell_ids, dtype=np.int64)
+        chosen: list[tuple[np.ndarray, np.ndarray]] = []
+        first = 0
+        for cells in _cell_arrays(dataset):
+            count = cells.GetNumberOfCells()
+            local = cell_ids[(cell_ids >= first) & (cell_ids < first + count)] - first
+            chosen.append(_cell_point_ids(cells, local))
+            first += count
+        point_ids = np.unique(np.concatenate([ids for _, ids in chosen]))
+        subset = vtkPolyData()
+        points = vtkPoints()
+        if dataset.GetPoints() is not None and point_ids.size:
+            # Fancy indexing copies only the chosen points and keeps their dtype.
+            points.SetData(numpy_to_vtk(vtk_to_numpy(dataset.GetPoints().GetData())[point_ids], deep=True))
+        subset.SetPoints(points)
+        cell_arrays = []
+        for lengths, ids in chosen:
+            array = vtkCellArray()
+            offsets = np.concatenate(([0], np.cumsum(lengths))).astype(np.int64)
+            array.SetData(
+                numpy_to_vtkIdTypeArray(offsets, deep=True),
+                numpy_to_vtkIdTypeArray(np.searchsorted(point_ids, ids).astype(np.int64), deep=True),
+            )
+            cell_arrays.append(array)
+        subset.SetVerts(cell_arrays[0])
+        subset.SetLines(cell_arrays[1])
+        subset.SetPolys(cell_arrays[2])
+        subset.SetStrips(cell_arrays[3])
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(subset)
         planes = actor.GetMapper().GetClippingPlanes()
         if planes is not None:
             mapper.SetClippingPlanes(planes)
         temporary = vtkActor()
         temporary.SetMapper(mapper)
         temporary.SetProperty(actor.GetProperty())
-        return cls(node_id, dataset, temporary, original_ids)
+        return cls(node_id, dataset, temporary, cell_ids)
 
     @staticmethod
     def _mapper_input(actor: vtkActor) -> vtkPolyData:
@@ -350,19 +376,12 @@ class ProjectedSurfaceCells:
         self._cell_ids = np.empty(0, dtype=np.int64)
         if ids.size == 0:
             return
-        polys = dataset.GetPolys()
-        offsets = vtk_to_numpy(polys.GetOffsetsArray())
-        connectivity = vtk_to_numpy(polys.GetConnectivityArray())
-        local = ids - first
-        starts = offsets[local].astype(np.int64)
-        lengths = offsets[local + 1].astype(np.int64) - starts
+        lengths, point_ids = _cell_point_ids(dataset.GetPolys(), ids - first)
         filled = lengths > 0
-        ids, starts, lengths = ids[filled], starts[filled], lengths[filled]
+        ids, lengths = ids[filled], lengths[filled]
         if ids.size == 0:
             return
         begin = np.cumsum(lengths) - lengths
-        flat = np.repeat(starts, lengths) + (np.arange(lengths.sum()) - np.repeat(begin, lengths))
-        point_ids = connectivity[flat].astype(np.int64)
         world = vtk_to_numpy(dataset.GetPoints().GetData())[point_ids].astype(np.float64)
         homogeneous = _homogeneous_display(world, world_to_display)
         w = homogeneous[:, 3]
