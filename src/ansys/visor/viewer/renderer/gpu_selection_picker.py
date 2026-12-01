@@ -327,16 +327,20 @@ class GpuSelectionPicker:
             return self._reference.pick_cell(request)
         start = time.perf_counter()
         try:
+            targets = cell_pass.targets()
+            candidates_ms = (time.perf_counter() - start) * 1000.0
+            start = time.perf_counter()
             display_to_world = np.linalg.inv(world_to_display_matrix(self._renderer))
             rings = [[(request.x, request.y)], *request.disc_rings(width, height)]
-            hit = CandidateRayCaster(cell_pass.targets()).first_hit_with_drawn(
+            hit = CandidateRayCaster(targets).first_hit_with_drawn(
                 self._renderer, rings, lambda px, py: cell_pass.drawn_hit(display_to_world, px, py)
             )
         finally:
             cell_pass.release()
         verify_ms = (time.perf_counter() - start) * 1000.0
         logger.debug(
-            "gpu cell pick (%d, %d): area %dx%d, actor pass %.2f ms, cell pass %.2f ms, %d candidates, verify %.2f ms",
+            "gpu cell pick (%d, %d): area %dx%d, actor pass %.2f ms, cell pass %.2f ms, %d candidates, "
+            "candidates %.2f ms, verify %.2f ms",
             request.x,
             request.y,
             area[2] - area[0] + 1,
@@ -344,6 +348,7 @@ class GpuSelectionPicker:
             actor_ms,
             cell_ms,
             cell_pass.cell_count,
+            candidates_ms,
             verify_ms,
         )
         if not cell_pass.verified:
