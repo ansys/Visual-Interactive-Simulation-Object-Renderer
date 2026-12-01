@@ -438,6 +438,22 @@ def test_geometry_pick_position_lies_on_the_picked_cell(x, y, exact_hit):
     assert math.sqrt(dist2.get()) < 1e-9
 
 
+@pytest.mark.parametrize(
+    ("pixel", "centre"),
+    [((2, 2), (-0.015, -0.015)), ((9, 9), (-0.001, -0.001))],
+    ids=["outer", "inner"],
+)
+def test_reference_pick_hits_the_front_on_a_shared_edge(pixel, centre):
+    """Down -z onto the pole of a resolution-512 sphere, centred, 0.002 units per pixel: a diagonal pixel's centre lies on a meridian edge, and the hit is that centre on the front surface."""
+    scene = _Scene(20, 20, position=(0.0, 0.0, 10.0), focal_point=(0.0, 0.0, 0.0), parallel_scale=0.02)
+    scene.add(1, _sphere(0.5, 512))
+
+    position = scene.pick(*pixel).position
+
+    assert position[:2] == pytest.approx(centre, abs=1e-9)
+    assert position[2] > 0.0
+
+
 # ---------------------------------------------------------------------------
 # Miss pass against a brute-force oracle
 # ---------------------------------------------------------------------------

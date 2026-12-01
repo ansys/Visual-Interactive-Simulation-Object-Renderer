@@ -5,9 +5,11 @@ Projection of part cells to display coordinates, the screen-space prefilter
 for the miss disc, and the pixel-centre caster both pick passes share.
 
 A 2D cell is hit at a pixel centre when a tolerance-0 ray through that centre
-meets it.  A 1D or 0D cell is hit when the centre lies within half the part's
-drawn line width or point size of the projected cell.  Every hit is ordered by
-display depth, and a hit on the clipped side of a clipping plane is no hit.
+meets it, or when the ray meets the plane of a polygon on the polygon, edges
+included, so a ray along an edge shared by two cells still hits.  A 1D or 0D
+cell is hit when the centre lies within half the part's drawn line width or
+point size of the projected cell.  Every hit is ordered by display depth, and
+a hit on the clipped side of a clipping plane is no hit.
 """
 
 from __future__ import annotations
@@ -17,8 +19,8 @@ from typing import Sequence
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkCommonCore import vtkIdList
-from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+from vtkmodules.vtkCommonCore import reference, vtkIdList
+from vtkmodules.vtkCommonDataModel import vtkCell, vtkCellArray, vtkPolyData, vtkPolygon, vtkQuad, vtkTriangle
 from vtkmodules.vtkFiltersCore import vtkExtractCells
 from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkDataSetMapper, vtkRenderer
 
@@ -26,6 +28,9 @@ from ansys.visor.viewer.vtk.picking.part_cell_hit import PartCellHit
 
 DEPTH_EPSILON: float = 1e-9
 """Display depths closer than this are equal, so the hit met first in ring order wins."""
+
+ON_CELL_EPSILON: float = 1e-10
+"""A point lies on a cell when its distance to the cell is within this fraction of the part's bounds diagonal."""
 
 
 def world_to_display_matrix(renderer: vtkRenderer) -> np.ndarray:
@@ -64,6 +69,38 @@ def _points(polydata: vtkPolyData) -> np.ndarray:
 def _cell_arrays(polydata: vtkPolyData) -> tuple[vtkCellArray, vtkCellArray, vtkCellArray, vtkCellArray]:
     """The four cell arrays in vtkPolyData cell-id order: verts, lines, polys, strips."""
     return (polydata.GetVerts(), polydata.GetLines(), polydata.GetPolys(), polydata.GetStrips())
+
+
+def display_ray(display_to_world: np.ndarray, cx: float, cy: float) -> tuple[np.ndarray, np.ndarray]:
+    """World points of a display point on the near (depth 0) and far (depth 1) planes."""
+    near = display_to_world @ np.array([cx, cy, 0.0, 1.0])
+    far = display_to_world @ np.array([cx, cy, 1.0, 1.0])
+    return near[:3] / near[3], far[:3] / far[3]
+
+
+def _display_depth(position: Sequence[float], world_to_display: np.ndarray) -> float:
+    """Display depth of a world point."""
+    homogeneous = world_to_display @ np.array([position[0], position[1], position[2], 1.0])
+    return float(homogeneous[2] / homogeneous[3])
+
+
+def _clipping_planes(actor: vtkActor) -> list[tuple[np.ndarray, np.ndarray]]:
+    """(origin, normal) of each clipping plane on the actor's mapper."""
+    planes = actor.GetMapper().GetClippingPlanes()
+    if planes is None:
+        return []
+    return [
+        (np.array(planes.GetItem(i).GetOrigin()), np.array(planes.GetItem(i).GetNormal()))
+        for i in range(planes.GetNumberOfItems())
+    ]
+
+
+def _kept_by_planes(world: np.ndarray, planes: Sequence[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
+    """True where a world point (rows of an (N, 3) array) lies on the kept side of every clipping plane."""
+    kept = np.ones(len(world), dtype=bool)
+    for origin, normal in planes:
+        kept &= (world - origin) @ normal >= 0.0
+    return kept
 
 
 def _offsets_connectivity(cells: vtkCellArray) -> tuple[np.ndarray, np.ndarray]:
@@ -186,7 +223,7 @@ class ProjectedLineCells:
         prop = target.actor.GetProperty()
         self._half_line = prop.GetLineWidth() / 2.0
         self._half_point = prop.GetPointSize() / 2.0
-        self._planes = self._clipping_planes(target.actor)
+        self._planes = _clipping_planes(target.actor)
         points = _points(dataset)
         ids = target.line_cell_ids()
         n_verts = dataset.GetNumberOfVerts()
@@ -202,17 +239,6 @@ class ProjectedLineCells:
         self._segment_b = points[second]
         self._display_a = _homogeneous_display(self._segment_a, world_to_display)
         self._display_b = _homogeneous_display(self._segment_b, world_to_display)
-
-    @staticmethod
-    def _clipping_planes(actor: vtkActor) -> list[tuple[np.ndarray, np.ndarray]]:
-        """(origin, normal) of each clipping plane on the actor's mapper."""
-        planes = actor.GetMapper().GetClippingPlanes()
-        if planes is None:
-            return []
-        return [
-            (np.array(planes.GetItem(i).GetOrigin()), np.array(planes.GetItem(i).GetNormal()))
-            for i in range(planes.GetNumberOfItems())
-        ]
 
     @staticmethod
     def _cell_points(cells: vtkCellArray, local_ids: np.ndarray, part_ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -242,10 +268,7 @@ class ProjectedLineCells:
 
     def _drawn(self, world: np.ndarray, depth: np.ndarray) -> np.ndarray:
         """True where a world point lies on the kept side of every clipping plane and inside the depth range."""
-        kept = (depth >= 0.0) & (depth <= 1.0)
-        for origin, normal in self._planes:
-            kept &= (world - origin) @ normal >= 0.0
-        return kept
+        return (depth >= 0.0) & (depth <= 1.0) & _kept_by_planes(world, self._planes)
 
     def nearest_at(self, centre: tuple[float, float]) -> tuple[int, tuple[float, float, float], float] | None:
         """(part cell id, world position, depth) of the nearest unclipped 1D/0D cell within half its drawn width of centre."""
@@ -306,8 +329,129 @@ class ProjectedLineCells:
         )
 
 
+class ProjectedSurfaceCells:
+    """A target's polygon cells with their display bounding boxes, for the edge-inclusive ray test at pixel centres."""
+
+    BOX_MARGIN_PX: float = 0.5
+    """A polygon is tested at a pixel centre within this many px of its projected bounding box."""
+
+    def __init__(self, target: PickTarget, world_to_display: np.ndarray) -> None:
+        """Project the points of the target's polygons once (indexing raw arrays, no whole-part copy)."""
+        dataset = target.dataset
+        first = dataset.GetNumberOfVerts() + dataset.GetNumberOfLines()
+        bound = first + dataset.GetNumberOfPolys()
+        if target.part_cell_ids is None:
+            ids = np.arange(first, bound, dtype=np.int64)
+        else:
+            ids = target.part_cell_ids[(target.part_cell_ids >= first) & (target.part_cell_ids < bound)]
+        self._world_to_display = world_to_display
+        self._diagonal = dataset.GetLength()
+        self._planes = _clipping_planes(target.actor)
+        self._cell_ids = np.empty(0, dtype=np.int64)
+        if ids.size == 0:
+            return
+        polys = dataset.GetPolys()
+        offsets = vtk_to_numpy(polys.GetOffsetsArray())
+        connectivity = vtk_to_numpy(polys.GetConnectivityArray())
+        local = ids - first
+        starts = offsets[local].astype(np.int64)
+        lengths = offsets[local + 1].astype(np.int64) - starts
+        filled = lengths > 0
+        ids, starts, lengths = ids[filled], starts[filled], lengths[filled]
+        if ids.size == 0:
+            return
+        begin = np.cumsum(lengths) - lengths
+        flat = np.repeat(starts, lengths) + (np.arange(lengths.sum()) - np.repeat(begin, lengths))
+        point_ids = connectivity[flat].astype(np.int64)
+        world = vtk_to_numpy(dataset.GetPoints().GetData())[point_ids].astype(np.float64)
+        homogeneous = _homogeneous_display(world, world_to_display)
+        w = homogeneous[:, 3]
+        ahead = w > 0.0
+        safe_w = np.where(ahead, w, 1.0)
+        xs = homogeneous[:, 0] / safe_w
+        ys = homogeneous[:, 1] / safe_w
+        behind = ~np.logical_and.reduceat(ahead, begin)
+        self._x0 = np.where(behind, -np.inf, np.minimum.reduceat(xs, begin))
+        self._x1 = np.where(behind, np.inf, np.maximum.reduceat(xs, begin))
+        self._y0 = np.where(behind, -np.inf, np.minimum.reduceat(ys, begin))
+        self._y1 = np.where(behind, np.inf, np.maximum.reduceat(ys, begin))
+        self._cell_ids = ids
+        self._begin = begin
+        self._lengths = lengths
+        self._world = world
+
+    @property
+    def size(self) -> int:
+        """Number of polygons tested."""
+        return int(self._cell_ids.size)
+
+    def nearest_at(
+        self, centre: tuple[float, float], near: np.ndarray, far: np.ndarray
+    ) -> tuple[int, tuple[float, float, float], float] | None:
+        """(part cell id, world position, depth) of the nearest unclipped polygon that the ray near → far meets on the cell, edges included, within ON_CELL_EPSILON × the part's bounds diagonal."""
+        if self._cell_ids.size == 0:
+            return None
+        cx, cy = centre
+        margin = self.BOX_MARGIN_PX
+        boxed = np.flatnonzero(
+            (self._x0 <= cx + margin) & (self._x1 >= cx - margin) & (self._y0 <= cy + margin) & (self._y1 >= cy - margin)
+        )
+        best: tuple[int, tuple[float, float, float], float] | None = None
+        for index in boxed:
+            begin = int(self._begin[index])
+            points = self._world[begin : begin + int(self._lengths[index])]
+            position = self.ray_on_cell(self._cell_of(points), self._diagonal, near, far)
+            if position is None or not _kept_by_planes(np.array([position]), self._planes)[0]:
+                continue
+            depth = _display_depth(position, self._world_to_display)
+            if best is None or depth < best[2]:
+                best = (int(self._cell_ids[index]), position, depth)
+        return best
+
+    @staticmethod
+    def ray_on_cell(
+        cell: vtkCell, diagonal: float, near: np.ndarray, far: np.ndarray
+    ) -> tuple[float, float, float] | None:
+        """Where near → far meets the cell's plane, when that point is on the cell within ON_CELL_EPSILON × diagonal."""
+        normal = [0.0, 0.0, 0.0]
+        vtkPolygon.ComputeNormal(cell.GetPoints(), normal)
+        n = np.array(normal)
+        direction = far - near
+        denominator = float(n @ direction)
+        if denominator == 0.0:
+            return None
+        first = np.array(cell.GetPoints().GetPoint(0))
+        t = float(n @ (first - near)) / denominator
+        if not 0.0 <= t <= 1.0:
+            return None
+        point = near + t * direction
+        closest = [0.0, 0.0, 0.0]
+        sub_id = reference(0)
+        pcoords = [0.0, 0.0, 0.0]
+        distance2 = reference(0.0)
+        weights = [0.0] * cell.GetNumberOfPoints()
+        if cell.EvaluatePosition(point.tolist(), closest, sub_id, pcoords, distance2, weights) < 0:
+            return None
+        limit = ON_CELL_EPSILON * diagonal
+        if float(distance2) > limit * limit:
+            return None
+        return (float(point[0]), float(point[1]), float(point[2]))
+
+    @staticmethod
+    def _cell_of(points: np.ndarray) -> vtkCell:
+        """The cell vtkPolyData would give these polygon points: a triangle, a quad, or a polygon."""
+        count = len(points)
+        cell = vtkTriangle() if count == 3 else vtkQuad() if count == 4 else vtkPolygon()
+        cell.GetPointIds().SetNumberOfIds(count)
+        cell.GetPoints().SetNumberOfPoints(count)
+        for index, point in enumerate(points):
+            cell.GetPointIds().SetId(index, index)
+            cell.GetPoints().SetPoint(index, float(point[0]), float(point[1]), float(point[2]))
+        return cell
+
+
 class CandidateRayCaster:
-    """Nearest hit at pixel centres among targets: a tolerance-0 ray on 2D cells, the half-width rule on 1D/0D cells, ordered by display depth."""
+    """Nearest hit at pixel centres among targets: a tolerance-0 ray and the edge-inclusive plane test on 2D cells, the half-width rule on 1D/0D cells, ordered by display depth."""
 
     def __init__(self, targets: Sequence[PickTarget]) -> None:
         """Cast on these targets; their actors need not be in the renderer picked through."""
@@ -318,6 +462,7 @@ class CandidateRayCaster:
         if not self._targets:
             return None
         world_to_display = world_to_display_matrix(renderer)
+        display_to_world = np.linalg.inv(world_to_display)
         picker = vtkCellPicker()
         picker.SetTolerance(0.0)
         picker.InitializePickList()
@@ -330,6 +475,11 @@ class CandidateRayCaster:
             (target, ProjectedLineCells(target, world_to_display))
             for target in self._targets
             if target.line_cell_ids().size
+        ]
+        surface_cells = [
+            (target, projected)
+            for target, projected in ((target, ProjectedSurfaceCells(target, world_to_display)) for target in self._targets)
+            if projected.size
         ]
 
         for ring in rings:
@@ -351,6 +501,20 @@ class CandidateRayCaster:
                                     dataset=target.dataset,
                                 ),
                             )
+                if surface_cells:
+                    near, far = display_ray(display_to_world, cx, cy)
+                    for target, projected in surface_cells:
+                        found = projected.nearest_at((cx, cy), near, far)
+                        if found is None:
+                            continue
+                        cell_id, position, depth = found
+                        if best is None or depth < best[0] - DEPTH_EPSILON:
+                            best = (
+                                depth,
+                                PartCellHit(
+                                    node_id=target.node_id, cell_id=cell_id, position=position, dataset=target.dataset
+                                ),
+                            )
                 for target, projected in line_cells:
                     found = projected.nearest_at((cx, cy))
                     if found is None:
@@ -370,5 +534,4 @@ class CandidateRayCaster:
     @staticmethod
     def _depth(position: Sequence[float], world_to_display: np.ndarray) -> float:
         """Display depth of a world point."""
-        homogeneous = world_to_display @ np.array([position[0], position[1], position[2], 1.0])
-        return float(homogeneous[2] / homogeneous[3])
+        return _display_depth(position, world_to_display)

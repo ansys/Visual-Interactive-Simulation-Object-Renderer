@@ -25,10 +25,10 @@ class ReferencePicker:
     """
     Picks the visible parts of one renderer at a PickRequest.
 
-    The exact pass casts at the pixel centre on every visible part.  On a miss,
-    the miss pass casts at each pixel centre of the disc of radius_px, ring by
-    ring nearest first, on the cells whose projected bounds meet the disc, and
-    returns the nearest-depth hit of the first ring with any hit.
+    The cells whose projected bounds meet the square holding the disc of
+    radius_px are prefiltered once.  Rays are cast on them at the pixel centre
+    first, then at each pixel centre of the disc, ring by ring nearest first;
+    the nearest-depth hit of the first ring with any hit is returned.
     """
 
     def __init__(self, renderer: vtkRenderer, part_actors: Callable[[], Mapping[vtkActor, int]]) -> None:
@@ -46,10 +46,7 @@ class ReferencePicker:
         parts = self._visible_parts()
         if not parts:
             return None
-        hit = self._exact_hit(parts, request)
-        if hit is not None:
-            return hit
-        return self._miss_hit(parts, request)
+        return self._disc_hit(parts, request)
 
     def _visible_parts(self) -> dict[vtkActor, int]:
         """The part actors drawn now: visible and not fully transparent."""
@@ -59,17 +56,10 @@ class ReferencePicker:
             if actor.GetVisibility() and actor.GetProperty().GetOpacity() > 0.0
         }
 
-    def _exact_hit(self, parts: Mapping[vtkActor, int], request: PickRequest) -> PartCellHit | None:
-        """The nearest hit at the request's own pixel centre."""
-        targets = [PickTarget.whole_part(node_id, actor) for actor, node_id in parts.items()]
-        return CandidateRayCaster(targets).first_hit(self._renderer, [[(request.x, request.y)]])
-
-    def _miss_hit(self, parts: Mapping[vtkActor, int], request: PickRequest) -> PartCellHit | None:
-        """The first-ring nearest hit over the disc, cast on prefiltered candidate cells only."""
+    def _disc_hit(self, parts: Mapping[vtkActor, int], request: PickRequest) -> PartCellHit | None:
+        """The exact-pixel hit, else the first-ring nearest hit over the disc, cast on prefiltered candidate cells only."""
         width, height = self._renderer.GetRenderWindow().GetSize()
-        rings = request.disc_rings(width, height)
-        if not rings:
-            return None
+        rings = [[(request.x, request.y)], *request.disc_rings(width, height)]
         world_to_display = world_to_display_matrix(self._renderer)
         targets = []
         for actor, node_id in parts.items():
