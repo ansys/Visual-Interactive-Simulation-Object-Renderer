@@ -214,7 +214,7 @@ class ServerRenderer(VtkPipelineRenderer):
     # ------------------------------------------------------------------
 
     def _window_picker(self) -> IPartPicker:
-        """The streamed window's picker: parts by hardware selection, cells by the reference picker."""
+        """The streamed window's picker: parts and cells by hardware selection, cells verified by exact rays."""
         return GpuSelectionPicker(self._vtk_renderer, self._part_actors)
 
     # ------------------------------------------------------------------
