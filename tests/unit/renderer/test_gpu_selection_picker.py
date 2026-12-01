@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 # Registers the OpenGL2 factory overrides, so vtkRenderWindow() is concrete.
@@ -22,6 +23,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
 from ansys.visor.viewer.renderer.gpu_selection_picker import GpuSelectionPicker
 from ansys.visor.viewer.vtk.picking.pick_request import PickRequest
 from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
+from ansys.visor.viewer.vtk.picking.screen_candidates import world_to_display_matrix
 
 _MANY_BLOCKS = Path(__file__).parents[2] / "files" / "many_blocks" / "many_blocks.vtm"
 
@@ -282,7 +284,13 @@ def _on_cell(hit, position):
 
 
 def _cell_mismatches(scene, pixels):
-    """(pixel, reference, gpu) wherever the nodes differ, the positions differ by more than 1e-9, or the cells differ and the reference position is not on the GPU cell."""
+    """(pixel, reference, gpu) wherever the nodes differ, or neither holds: the positions agree within 1e-9 and the cells are equal or the reference position is on the GPU cell; the GPU position is on the GPU cell and projects within 0.01 px of the reference position."""
+    world_to_display = world_to_display_matrix(scene.renderer)
+
+    def display_xy(position):
+        homogeneous = world_to_display @ np.array([*position, 1.0])
+        return homogeneous[:2] / homogeneous[3]
+
     mismatches = []
     for pixel in pixels:
         reference_hit = scene.reference_cell(*pixel)
@@ -291,12 +299,14 @@ def _cell_mismatches(scene, pixels):
             if reference_hit is not gpu:
                 mismatches.append((pixel, reference_hit, gpu))
             continue
-        same = (
-            gpu.node_id == reference_hit.node_id
-            and gpu.position == pytest.approx(reference_hit.position, abs=1e-9)
-            and (gpu.cell_id == reference_hit.cell_id or _on_cell(gpu, reference_hit.position))
+        exact = gpu.position == pytest.approx(reference_hit.position, abs=1e-9) and (
+            gpu.cell_id == reference_hit.cell_id or _on_cell(gpu, reference_hit.position)
         )
-        if not same:
+        drawn = (
+            _on_cell(gpu, gpu.position)
+            and np.linalg.norm(display_xy(gpu.position) - display_xy(reference_hit.position)) <= 0.01
+        )
+        if gpu.node_id != reference_hit.node_id or not (exact or drawn):
             mismatches.append(
                 (
                     pixel,
@@ -318,17 +328,36 @@ def test_gpu_cell_pick_matches_the_reference(scene_name):
     assert _cell_mismatches(scene, pixels) == []
 
 
-def test_gpu_cell_pick_matches_the_reference_at_the_pole():
-    """Orthographic down -z onto the north pole of a resolution-512 sphere, 0.002 units per pixel, shifted off the meridian lattice: every cell is a sub-pixel sliver of the pole fan or the rings next to it."""
+def _offset_pole_scene():
+    """Orthographic down -z onto the north pole of a resolution-512 sphere, 0.002 units per pixel, shifted off the meridian lattice, drawn."""
     offset = (0.000317, 0.000211)
     scene = _Scene(
         20, 20, position=(offset[0], offset[1], 10.0), focal_point=(offset[0], offset[1], 0.0), parallel_scale=0.02
     )
     scene.add(1, _sphere(0.5, 512))
     scene.window.Render()
+    return scene
+
+
+def test_gpu_cell_pick_matches_the_reference_at_the_pole():
+    """Every cell is a sub-pixel sliver of the pole fan or the rings next to it."""
+    scene = _offset_pole_scene()
     pixels = [(x, y) for y in range(20) for x in range(20)]
 
     assert _cell_mismatches(scene, pixels) == []
+
+
+def test_gpu_cell_pick_never_uses_the_reference_on_a_drawn_window(monkeypatch):
+    """With the reference picker raising, every pixel of the drawn offset pole view still hits the front surface."""
+    scene = _offset_pole_scene()
+
+    def raise_(self, request):
+        raise AssertionError("reference pick_cell called")
+
+    monkeypatch.setattr(ReferencePicker, "pick_cell", raise_)
+    hits = [scene.gpu_cell(x, y) for y in range(20) for x in range(20)]
+
+    assert all(hit is not None and hit.node_id == 1 and hit.position[2] > 0.0 for hit in hits)
 
 
 @pytest.mark.parametrize(

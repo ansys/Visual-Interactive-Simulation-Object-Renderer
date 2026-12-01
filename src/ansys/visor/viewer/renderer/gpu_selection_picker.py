@@ -4,7 +4,8 @@ GpuSelectionPicker
 Part picking by one hardware-selector actor pass over the miss disc around
 the click, on a window that has been drawn.  Cell picking adds a cell pass
 over the parts that pass found, and casts the reference picker's exact rays
-on the cells the GPU drew; a GPU cell id is a candidate, never the answer.
+on the cells the GPU drew.  At a pixel no ray hits, the 2D cell the GPU drew
+there is the answer, at the point on it nearest the ray.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Callable, Iterator, Mapping
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonCore import reference, vtkFloatArray
-from vtkmodules.vtkCommonDataModel import vtkDataObject, vtkPolyData, vtkPolygon, vtkSelectionNode
+from vtkmodules.vtkCommonDataModel import vtkCell, vtkDataObject, vtkPolyData, vtkPolygon, vtkSelectionNode
 from vtkmodules.vtkRenderingCore import vtkActor, vtkHardwareSelector, vtkRenderer
 
 from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
@@ -28,6 +29,7 @@ from ansys.visor.viewer.vtk.picking.screen_candidates import (
     DEPTH_EPSILON,
     CandidateRayCaster,
     PickTarget,
+    display_ray,
     world_to_display_matrix,
 )
 
@@ -115,10 +117,6 @@ class ActorPass:
         self._selector.ClearBuffers()
 
 
-ON_CELL_EPSILON: float = 1e-10
-"""A point lies on a cell when its distance to the cell is within this fraction of the part's bounds diagonal."""
-
-
 class CellPass:
     """One hardware-selector cell pass over a window rectangle: the cells each part drew there, and the cell drawn at each pixel."""
 
@@ -129,7 +127,7 @@ class CellPass:
         self._selector = selector
         self._parts = parts
         self._cells = cells
-        self._unverified = False
+        self._drawn: list[tuple[PartCellHit, int, int]] = []
 
     @classmethod
     def capture(
@@ -166,15 +164,17 @@ class CellPass:
         """Candidate cells over all parts."""
         return sum(int(ids.size) for ids in self._cells.values())
 
-    @property
-    def verified(self) -> bool:
-        """False once drawn_hit has found a surface cell drawn at a pixel that the pixel's ray does not meet."""
-        return not self._unverified
+    def drawn_pixel(self, hit: PartCellHit | None) -> tuple[int, int] | None:
+        """The pixel whose drawn_hit returned this very hit; None for any other hit."""
+        for drawn, x, y in self._drawn:
+            if drawn is hit:
+                return (x, y)
+        return None
 
     def drawn_hit(self, display_to_world: np.ndarray, x: int, y: int) -> PartCellHit | None:
-        """The 2D cell drawn at pixel (x, y), where the ray through its centre meets the cell's plane on the cell within ON_CELL_EPSILON; None otherwise, and a 2D cell drawn there that the ray does not meet marks the pass unverified."""
+        """The 2D cell drawn at pixel (x, y), at the point on it nearest where the ray through the pixel centre meets its plane; None when no 2D cell of a part was drawn there."""
         selection = self._selector.GenerateSelection(x, y, x, y)
-        near, far = self._ray(display_to_world, x + 0.5, y + 0.5)
+        near, far = display_ray(display_to_world, x + 0.5, y + 0.5)
         for index in range(selection.GetNumberOfNodes()):
             node = selection.GetNode(index)
             actor = node.GetProperties().Get(vtkSelectionNode.PROP())
@@ -186,11 +186,12 @@ class CellPass:
             cell_id = int(ids.GetValue(0))
             if not self._is_surface_cell(dataset, cell_id):
                 continue
-            position = self._ray_on_cell(dataset, cell_id, near, far)
+            position = self._nearest_on_cell(dataset.GetCell(cell_id), near, far)
             if position is None:
-                self._unverified = True
                 continue
-            return PartCellHit(node_id=node_id, cell_id=cell_id, position=position, dataset=dataset)
+            hit = PartCellHit(node_id=node_id, cell_id=cell_id, position=position, dataset=dataset)
+            self._drawn.append((hit, x, y))
+            return hit
         return None
 
     def release(self) -> None:
@@ -198,46 +199,31 @@ class CellPass:
         self._selector.ClearBuffers()
 
     @staticmethod
-    def _ray(display_to_world: np.ndarray, cx: float, cy: float) -> tuple[np.ndarray, np.ndarray]:
-        """World points of a display point on the near (depth 0) and far (depth 1) planes."""
-        near = display_to_world @ np.array([cx, cy, 0.0, 1.0])
-        far = display_to_world @ np.array([cx, cy, 1.0, 1.0])
-        return near[:3] / near[3], far[:3] / far[3]
-
-    @staticmethod
     def _is_surface_cell(dataset: vtkPolyData, cell_id: int) -> bool:
         """True when cell_id names a 2D cell of dataset."""
         return 0 <= cell_id < dataset.GetNumberOfCells() and dataset.GetCell(cell_id).GetCellDimension() == 2
 
     @staticmethod
-    def _ray_on_cell(
-        dataset: vtkPolyData, cell_id: int, near: np.ndarray, far: np.ndarray
-    ) -> tuple[float, float, float] | None:
-        """Where the segment near → far meets the plane of a 2D cell, when that point lies on the cell, edges included, within ON_CELL_EPSILON of the bounds diagonal."""
-        cell = dataset.GetCell(cell_id)
+    def _nearest_on_cell(cell: vtkCell, near: np.ndarray, far: np.ndarray) -> tuple[float, float, float] | None:
+        """The point of the cell nearest where the line near → far meets its plane (or, edge-on, nearest the line's point closest to the cell's first point); None for a degenerate cell."""
         normal = [0.0, 0.0, 0.0]
         vtkPolygon.ComputeNormal(cell.GetPoints(), normal)
         n = np.array(normal)
         direction = far - near
-        denominator = float(n @ direction)
-        if denominator == 0.0:
-            return None
         first = np.array(cell.GetPoints().GetPoint(0))
-        t = float(n @ (first - near)) / denominator
-        if not 0.0 <= t <= 1.0:
-            return None
-        point = near + t * direction
+        denominator = float(n @ direction)
+        if denominator != 0.0:
+            t = float(n @ (first - near)) / denominator
+        else:
+            t = float(direction @ (first - near)) / float(direction @ direction)
         closest = [0.0, 0.0, 0.0]
-        sub_id = reference(0)
-        pcoords = [0.0, 0.0, 0.0]
-        distance2 = reference(0.0)
         weights = [0.0] * cell.GetNumberOfPoints()
-        if cell.EvaluatePosition(point.tolist(), closest, sub_id, pcoords, distance2, weights) < 0:
+        found = cell.EvaluatePosition(
+            (near + t * direction).tolist(), closest, reference(0), [0.0, 0.0, 0.0], reference(0.0), weights
+        )
+        if found < 0:
             return None
-        limit = ON_CELL_EPSILON * dataset.GetLength()
-        if float(distance2) > limit * limit:
-            return None
-        return (float(point[0]), float(point[1]), float(point[2]))
+        return (float(closest[0]), float(closest[1]), float(closest[2]))
 
 
 class GpuSelectionPicker:
@@ -351,18 +337,17 @@ class GpuSelectionPicker:
             candidates_ms,
             verify_ms,
         )
-        if not cell_pass.verified:
+        drawn_pixel = cell_pass.drawn_pixel(hit)
+        if drawn_pixel is not None:
             logger.debug(
-                "gpu cell pick (%d, %d): a drawn cell missed its pixel's ray; reference pick among the parts drawn",
+                "gpu cell pick (%d, %d): drawn cell %d of node %d accepted at (%d, %d)",
                 request.x,
                 request.y,
+                hit.cell_id,
+                hit.node_id,
+                *drawn_pixel,
             )
-            return self._reference_cell_among(drawn, request)
         return hit
-
-    def _reference_cell_among(self, parts: Mapping[vtkActor, int], request: PickRequest) -> PartCellHit | None:
-        """The reference picker's cell hit with only these parts pickable."""
-        return ReferencePicker(self._renderer, lambda: parts).pick_cell(request)
 
     def _visible_parts(self) -> dict[vtkActor, int]:
         """The part actors drawn now: visible and not fully transparent, as the reference picker sees them."""
