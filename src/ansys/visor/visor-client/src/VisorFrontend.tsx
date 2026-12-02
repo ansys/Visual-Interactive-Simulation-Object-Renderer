@@ -25,9 +25,7 @@ export type TemporalTimeSeriesInfo = {
     timeStepIndex: number;
 };
 
-function resolveTemporalTimeSeriesInfo(
-    scene: VisorSceneState
-): TemporalTimeSeriesInfo | null {
+function resolveTemporalTimeSeriesInfo(scene: VisorSceneState): TemporalTimeSeriesInfo | null {
     for (const ds of scene.getDatasetStates()) {
         const count = Number(ds.timeStepCount);
         const index = Number(ds.timeStepIndex);

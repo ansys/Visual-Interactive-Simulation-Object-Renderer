@@ -184,9 +184,7 @@ export const Panel_BottomMiddle: FC<{
         cleanupFuncs.push(() => removeFromPortal(popup));
         //////////////////////////
         // VTKHDF time-step scrubber (hover popup with prev / next)
-        const temporalContainer = document.getElementById(
-            temporalContainerId
-        ) as HTMLDivElement;
+        const temporalContainer = document.getElementById(temporalContainerId) as HTMLDivElement;
         const temporalInfo = visorState.getTemporalTimeSeriesInfo();
 
         if (temporalInfo != null) {
@@ -223,8 +221,8 @@ export const Panel_BottomMiddle: FC<{
 
             const PLAY_INTERVAL_MS = 400;
 
-            let datasetId = temporalInfo.datasetId;
-            let stepCount = Number(temporalInfo.timeStepCount);
+            const datasetId = temporalInfo.datasetId;
+            const stepCount = Number(temporalInfo.timeStepCount);
             let stepIndex = Number(temporalInfo.timeStepIndex);
             let scrubbing = false;
             let playing = false;
@@ -424,10 +422,7 @@ export const Panel_BottomMiddle: FC<{
 
             const closeTemporalOnOutsideClick = (e: MouseEvent) => {
                 const target = e.target as Node;
-                if (
-                    temporalContainer.contains(target) ||
-                    temporalPopup.contains(target)
-                ) {
+                if (temporalContainer.contains(target) || temporalPopup.contains(target)) {
                     return;
                 }
                 popupOpen = false;
@@ -470,10 +465,7 @@ export const Panel_BottomMiddle: FC<{
                 id={selectionModeContainerId}
                 style={{ display: 'inline-block', verticalAlign: 'top' }}
             ></div>
-            <div
-                id={temporalContainerId}
-                style={{ display: 'none', verticalAlign: 'top' }}
-            ></div>
+            <div id={temporalContainerId} style={{ display: 'none', verticalAlign: 'top' }}></div>
         </div>
     );
 };
