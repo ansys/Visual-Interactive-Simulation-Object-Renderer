@@ -22,11 +22,11 @@ from ansys.visor.viewer.models.runtime.dataset.runtime_dataset_state import (
     RuntimePartProperties,
 )
 from ansys.visor.viewer.vtk.datasets.part_index import PartIndex
-from ansys.visor.viewer.vtk.variables.visor_part_variables import VisorPartVariables
-from ansys.visor.viewer.vtk.variables.visor_variable_update import VisorVariableUpdate
 from ansys.visor.viewer.vtk.io.dataset_inplace_copy import inplace_copy_vtk_data_object
 from ansys.visor.viewer.vtk.io.file_to_dataset import file_to_dataset
 from ansys.visor.viewer.vtk.io.vtkhdf_temporal import is_vtkhdf_path, vtkhdf_number_of_steps
+from ansys.visor.viewer.vtk.variables.visor_part_variables import VisorPartVariables
+from ansys.visor.viewer.vtk.variables.visor_variable_update import VisorVariableUpdate
 from ansys.visor.viewer.vtk.variables.visor_variables import VisorVariables
 
 """Logging configuration"""
