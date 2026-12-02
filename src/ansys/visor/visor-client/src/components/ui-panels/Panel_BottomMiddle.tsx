@@ -221,10 +221,14 @@ export const Panel_BottomMiddle: FC<{
             const stepLabel = document.createElement('span');
             stepLabel.style.cssText = 'min-width: 3.5em; text-align: center; font-size: 12px;';
 
+            const PLAY_INTERVAL_MS = 400;
+
             let datasetId = temporalInfo.datasetId;
             let stepCount = Number(temporalInfo.timeStepCount);
             let stepIndex = Number(temporalInfo.timeStepIndex);
             let scrubbing = false;
+            let playing = false;
+            let playTimer: ReturnType<typeof setTimeout> | null = null;
 
             const syncLabel = () => {
                 stepLabel.textContent = `${stepIndex + 1} / ${stepCount}`;
@@ -253,19 +257,18 @@ export const Panel_BottomMiddle: FC<{
                 temporalPopup.style.display = 'none';
             };
 
-            const applyStep = async (delta: number) => {
-                const nextStep = stepIndex + delta;
-                if (scrubbing || delta === 0) {
+            const goToStep = async (targetStep: number) => {
+                if (scrubbing || targetStep === stepIndex) {
                     return;
                 }
-                if (nextStep < 0 || nextStep >= stepCount) {
+                if (targetStep < 0 || targetStep >= stepCount) {
                     return;
                 }
                 scrubbing = true;
                 syncDisabled();
                 try {
-                    await visorState.setTimeStepAsync(datasetId, nextStep);
-                    stepIndex = nextStep;
+                    await visorState.setTimeStepAsync(datasetId, targetStep);
+                    stepIndex = targetStep;
                     syncLabel();
                 } finally {
                     scrubbing = false;
@@ -273,22 +276,112 @@ export const Panel_BottomMiddle: FC<{
                 }
             };
 
+            const applyStep = async (delta: number) => {
+                if (delta === 0) {
+                    return;
+                }
+                await goToStep(stepIndex + delta);
+            };
+
+            let playPauseButton: HTMLElement = AwcIcons.getPlayIcon(null, 5, true, [
+                'theme-hover-background-3',
+            ]);
+            playPauseButton.style.cursor = 'pointer';
+
+            const wirePlayPauseButton = () => {
+                playPauseButton.onclick = (e) => {
+                    e.stopPropagation();
+                    if (playing) {
+                        stopPlaying();
+                    } else {
+                        startPlaying();
+                    }
+                };
+            };
+
+            let playPauseTooltipCleanup: (() => void) | null = null;
+            const refreshPlayPauseTooltip = () => {
+                playPauseTooltipCleanup?.();
+                playPauseTooltipCleanup = makeTooltip(
+                    playPauseButton,
+                    playing ? 'Pause' : 'Play time series'
+                );
+            };
+
+            const mountPlayPauseButton = () => {
+                playPauseButton.remove();
+                playPauseButton = playing
+                    ? AwcIcons.getPauseIcon(null, 5, true, ['theme-hover-background-3'])
+                    : AwcIcons.getPlayIcon(null, 5, true, ['theme-hover-background-3']);
+                playPauseButton.style.cursor = 'pointer';
+                wirePlayPauseButton();
+                temporalPopup.insertBefore(playPauseButton, stepLabel);
+                refreshPlayPauseTooltip();
+            };
+
+            const scheduleNextPlaybackFrame = () => {
+                if (!playing) {
+                    return;
+                }
+                playTimer = window.setTimeout(() => {
+                    if (!playing) {
+                        return;
+                    }
+                    void (async () => {
+                        const nextStep = stepIndex >= stepCount - 1 ? 0 : stepIndex + 1;
+                        await goToStep(nextStep);
+                        scheduleNextPlaybackFrame();
+                    })();
+                }, PLAY_INTERVAL_MS);
+            };
+
+            const stopPlaying = () => {
+                playing = false;
+                if (playTimer !== null) {
+                    clearTimeout(playTimer);
+                    playTimer = null;
+                }
+                mountPlayPauseButton();
+                syncDisabled();
+            };
+
+            const startPlaying = () => {
+                if (stepCount <= 1) {
+                    return;
+                }
+                playing = true;
+                mountPlayPauseButton();
+                syncDisabled();
+                scheduleNextPlaybackFrame();
+            };
+
             temporalPopup.appendChild(prevButton);
+            wirePlayPauseButton();
+            temporalPopup.appendChild(playPauseButton);
             temporalPopup.appendChild(stepLabel);
             temporalPopup.appendChild(nextButton);
+            refreshPlayPauseTooltip();
 
             cleanupFuncs.push(makeTooltip(timeButton, 'Time steps'));
             cleanupFuncs.push(makeTooltip(prevButton, 'Previous time step'));
             cleanupFuncs.push(makeTooltip(nextButton, 'Next time step'));
+            cleanupFuncs.push(() => playPauseTooltipCleanup?.());
+            cleanupFuncs.push(() => stopPlaying());
 
             prevButton.onclick = (e) => {
                 e.stopPropagation();
+                if (playing) {
+                    stopPlaying();
+                }
                 if (stepIndex > 0 && !scrubbing) {
                     void applyStep(-1);
                 }
             };
             nextButton.onclick = (e) => {
                 e.stopPropagation();
+                if (playing) {
+                    stopPlaying();
+                }
                 if (stepIndex < stepCount - 1 && !scrubbing) {
                     void applyStep(1);
                 }
