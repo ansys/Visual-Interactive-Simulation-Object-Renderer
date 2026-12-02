@@ -130,6 +130,14 @@ def test_set_bounding_box_visibility_delegates_the_visible_value(app, api):
     api.set_bounding_box_visibility.assert_called_once_with(True)
 
 
+def test_set_time_step_delegates_dataset_and_step(app, api):
+    """The time-step trigger hands the coordinator the dataset id and step it received."""
+    result = app.set_time_step({"datasetId": 99, "step": 2})
+
+    assert result is None
+    api.set_time_step.assert_called_once_with(99, 2)
+
+
 # ===========================================================================
 # Validation -- a malformed payload reaches no handler body
 # ===========================================================================

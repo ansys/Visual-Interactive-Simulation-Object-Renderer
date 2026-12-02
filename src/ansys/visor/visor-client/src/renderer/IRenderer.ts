@@ -230,6 +230,8 @@ export interface IRenderer {
      */
     isOrthographicEnabled(): boolean;
 
+    setTimeStepAsync(datasetId: number, step: number): Promise<void>;
+
     setEdgeVisibilityGlobalAsync(visible?: boolean): Promise<void>;
     /** Show or hide the widget; send nothing. */
     applyEdgeVisibilityGlobalAsync(visible: boolean): Promise<void>;

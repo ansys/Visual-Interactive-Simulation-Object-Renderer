@@ -1118,6 +1118,22 @@ class TestRenderFlush:
         renderer._local_view.update.assert_called_once()
 
 
+class TestRepublishPartPipelineData:
+    """In-place array edits use the same publish hooks as mapper writes."""
+
+    def test_republish_calls_update_and_update_state_from_object(self, renderer):
+        mock_pipe = MagicMock()
+        mock_pipe.base_algorithm.GetInput.return_value = MagicMock()
+        mock_pipe.base_algorithm.GetOutputDataObject.return_value = MagicMock()
+        renderer._pipelines[99] = mock_pipe
+        renderer._object_manager.GetId = MagicMock(return_value=42)
+
+        renderer.republish_part_pipeline_data(99)
+
+        mock_pipe.base_algorithm.Update.assert_called_once()
+        assert renderer._object_manager.UpdateStateFromObject.call_count >= 1
+
+
 class TestGeometryHighlightPush:
     """The highlight reaches the client as one data-only push of the whole window."""
 

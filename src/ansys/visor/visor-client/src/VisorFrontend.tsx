@@ -19,6 +19,32 @@ import { UiScaffoldUtil } from './components/UiScaffold.tsx';
 
 export type { VisorCameraState } from './renderer/IRenderer';
 
+export type TemporalTimeSeriesInfo = {
+    datasetId: number;
+    timeStepCount: number;
+    timeStepIndex: number;
+};
+
+function resolveTemporalTimeSeriesInfo(scene: VisorSceneState): TemporalTimeSeriesInfo | null {
+    for (const ds of scene.getDatasetStates()) {
+        const count = Number(ds.timeStepCount);
+        const index = Number(ds.timeStepIndex);
+        if (
+            Number.isFinite(count) &&
+            Number.isFinite(index) &&
+            count > 1 &&
+            index >= 0 &&
+            index < count
+        ) {
+            const datasetId = Number(ds.id);
+            if (!Number.isNaN(datasetId)) {
+                return { datasetId, timeStepCount: count, timeStepIndex: index };
+            }
+        }
+    }
+    return null;
+}
+
 export class VisorFrontend {
     constructor(
         renderer: IRenderer,
@@ -262,6 +288,10 @@ export class VisorFrontend {
             await renderer.setOrthographicModeAsync();
             const uiScaffold = await uiScaffoldUtilPromise;
             uiScaffold.setUnit(this.#unit);
+        };
+        this.getTemporalTimeSeriesInfo = () => resolveTemporalTimeSeriesInfo(deliveredScene);
+        this.setTimeStepAsync = async (datasetId, step) => {
+            await renderer.setTimeStepAsync(datasetId, step);
         };
         this.getAppStateAsync = async (keyedByName) => {
             const appState = new VisorAppState();
@@ -583,6 +613,8 @@ export class VisorFrontend {
     /** Show, hide or toggle edges on every part. */
     setEdgeVisibilityGlobalAsync: (visible?: boolean | undefined) => Promise<void>;
     setOrthographicModeAsync: (enable?: boolean) => Promise<void>;
+    getTemporalTimeSeriesInfo: () => TemporalTimeSeriesInfo | null;
+    setTimeStepAsync: (datasetId: number, step: number) => Promise<void>;
     getAppStateAsync: (keyedByName?: boolean) => Promise<VisorAppState>;
     setAppStateAsync: (state?: StateInput<VisorAppState>, updateUI?: boolean) => Promise<void>;
     /** Swap the held variable records and refresh the legend from them. */

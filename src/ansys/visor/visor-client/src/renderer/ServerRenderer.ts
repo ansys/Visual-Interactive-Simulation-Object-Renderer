@@ -472,6 +472,10 @@ export class ServerRenderer implements IRenderer {
     // A setter called with no argument toggles the cached flag and sends the
     // value it settled on: the payload is always absolute.
 
+    async setTimeStepAsync(datasetId: number, step: number): Promise<void> {
+        await this.#sends.sendSetTimeStepAsync(datasetId, step);
+    }
+
     async setCrossSectionVisibilityAsync(visible?: boolean): Promise<void> {
         const resolved = visible ?? !this.#crossSectionVisible;
         this.#crossSectionVisible = resolved;

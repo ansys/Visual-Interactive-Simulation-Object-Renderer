@@ -248,6 +248,10 @@ class Visor:
         """
         raise NotImplementedError
 
+    def set_time_step(self, dataset_id: int, step: int) -> None:
+        """Select a VTKHDF time step for a temporal dataset."""
+        raise NotImplementedError
+
     """ Protected Methods """
     @staticmethod
     def _reject_pvserver_outside_paraview(rendering_mode: RenderingMode, pvserver: PvserverAddress | None) -> None:

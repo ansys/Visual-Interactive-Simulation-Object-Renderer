@@ -185,6 +185,10 @@ export class NullRenderer implements IRenderer {
         // no-op
     }
 
+    async setTimeStepAsync(_datasetId: number, _step: number): Promise<void> {
+        // no-op
+    }
+
     async setCrossSectionVisibilityAsync(_visible?: boolean): Promise<void> {
         // no-op
     }
