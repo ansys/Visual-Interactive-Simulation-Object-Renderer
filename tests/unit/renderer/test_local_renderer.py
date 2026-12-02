@@ -1122,7 +1122,6 @@ class TestRepublishPartPipelineData:
     """In-place array edits use the same publish hooks as mapper writes."""
 
     def test_republish_calls_update_and_update_state_from_object(self, renderer):
-        node = MagicMock(id=99)
         mock_pipe = MagicMock()
         mock_pipe.base_algorithm.GetInput.return_value = MagicMock()
         mock_pipe.base_algorithm.GetOutputDataObject.return_value = MagicMock()
