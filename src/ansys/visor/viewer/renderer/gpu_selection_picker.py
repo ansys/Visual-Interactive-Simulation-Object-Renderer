@@ -24,7 +24,6 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkHardwareSelector, vtkRender
 from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
 from ansys.visor.viewer.vtk.picking.part_cell_hit import PartCellHit
 from ansys.visor.viewer.vtk.picking.pick_request import PickRequest
-from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
 from ansys.visor.viewer.vtk.picking.screen_candidates import (
     DEPTH_EPSILON,
     CandidateRayCaster,
@@ -233,7 +232,6 @@ class GpuSelectionPicker:
         """Pick in renderer, among the part actors (actor → node id) part_actors returns at each pick."""
         self._renderer = renderer
         self._part_actors = part_actors
-        self._reference = ReferencePicker(renderer, part_actors)
 
     def pick_part(self, request: PickRequest) -> int | None:
         """The part at the pixel, else the nearest-depth part of the first disc ring with a hit; None, with a warning, on a window never drawn, or when the capture fails.
@@ -271,7 +269,7 @@ class GpuSelectionPicker:
             actor_pass.release()
 
     def pick_cell(self, request: PickRequest) -> PartCellHit | None:
-        """Reference order (exact pixel, then first disc ring with a hit, nearest depth) cast on the cells the GPU drew around the pixel; the reference answer on a never-drawn window or a failed capture.
+        """Reference order (exact pixel, then first disc ring with a hit, nearest depth) cast on the cells the GPU drew around the pixel; None, with a warning, on a window never drawn, or when either capture fails.
 
         The actor pass finds the parts drawn over the disc grown by one
         pixel; the cell pass, with only those parts pickable, gives the
@@ -280,7 +278,7 @@ class GpuSelectionPicker:
         window = self._renderer.GetRenderWindow()
         # A selection pass on a window that has never been drawn aborts the process.
         if window.GetNeverRendered():
-            return self._reference.pick_cell(request)
+            return self._no_pick("cell", request, "the window has never been drawn")
         parts = self._visible_parts()
         if not parts:
             return None
@@ -292,10 +290,7 @@ class GpuSelectionPicker:
         start = time.perf_counter()
         actor_pass = ActorPass.capture(self._renderer, parts, area)
         if actor_pass is None:
-            logger.warning(
-                "gpu cell pick (%d, %d): actor pass capture failed; using the reference picker", request.x, request.y
-            )
-            return self._reference.pick_cell(request)
+            return self._no_pick("cell", request, "actor pass capture failed")
         try:
             drawn = actor_pass.parts_drawn()
         finally:
@@ -307,10 +302,7 @@ class GpuSelectionPicker:
         cell_pass = CellPass.capture(self._renderer, drawn, area)
         cell_ms = (time.perf_counter() - start) * 1000.0
         if cell_pass is None:
-            logger.warning(
-                "gpu cell pick (%d, %d): cell pass capture failed; using the reference picker", request.x, request.y
-            )
-            return self._reference.pick_cell(request)
+            return self._no_pick("cell", request, "cell pass capture failed")
         start = time.perf_counter()
         try:
             targets = cell_pass.targets()
