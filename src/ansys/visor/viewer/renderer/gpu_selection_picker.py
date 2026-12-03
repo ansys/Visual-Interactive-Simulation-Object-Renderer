@@ -105,7 +105,7 @@ class GpuSelectionPicker:
         self._reference = ReferencePicker(renderer, part_actors)
 
     def pick_part(self, request: PickRequest) -> int | None:
-        """The part at the pixel, else the nearest-depth part of the first disc ring with a hit; the reference answer on a window never drawn, or when the capture fails.
+        """The part at the pixel, else the nearest-depth part of the first disc ring with a hit; None, with a warning, on a window never drawn, or when the capture fails.
 
         Equal depths, within DEPTH_EPSILON, go to the first pixel in ring
         order.  The pass renders the window once, outside the streamed
@@ -114,7 +114,7 @@ class GpuSelectionPicker:
         window = self._renderer.GetRenderWindow()
         # A selection pass on a window that has never been drawn aborts the process.
         if window.GetNeverRendered():
-            return self._reference.pick_part(request)
+            return self._no_pick("part", request, "the window has never been drawn")
         parts = self._visible_parts()
         if not parts:
             return None
@@ -133,7 +133,7 @@ class GpuSelectionPicker:
             (time.perf_counter() - start) * 1000.0,
         )
         if actor_pass is None:
-            return self._reference.pick_part(request)
+            return self._no_pick("part", request, "actor pass capture failed")
         try:
             return self._first_part(actor_pass, request, width, height)
         finally:
@@ -150,6 +150,12 @@ class GpuSelectionPicker:
             for actor, node_id in self._part_actors().items()
             if actor.GetVisibility() and actor.GetProperty().GetOpacity() > 0.0
         }
+
+    @staticmethod
+    def _no_pick(kind: str, request: PickRequest, reason: str) -> None:
+        """Log a warning that the kind pick at the request pixel made no pick, and why; always None."""
+        logger.warning("gpu %s pick (%d, %d): %s; no pick", kind, request.x, request.y, reason)
+        return None
 
     @staticmethod
     def _first_part(actor_pass: ActorPass, request: PickRequest, width: int, height: int) -> int | None:
