@@ -772,6 +772,19 @@ def test_the_pre_existing_lambdas_still_delegate_to_the_scene(local_app_call):
     scene.get_scene_details_json.assert_called_once_with()
 
 
+def test_scene_receives_the_async_runner_call_soon():
+    """The scene schedules its locator builds on the trame server's loop, through the runner's call_soon."""
+    with patch("ansys.visor.viewer.app.visor_vtk.TrameServerManager") as mock_mgr, \
+         patch("ansys.visor.viewer.app.visor_vtk_local.LocalApp"), \
+         patch("ansys.visor.viewer.app.visor_vtk_local.VisorLocalScene") as mock_scene:
+        mock_mgr.return_value.running = True
+        mock_scene.return_value.datasets = {}
+
+        VisorVTK()
+
+    assert mock_scene.call_args.kwargs["schedule"] is mock_mgr.return_value.async_runner.call_soon
+
+
 @pytest.mark.parametrize("name", SCENE_MUTATION_API_METHODS)
 def test_local_scene_satisfies_the_part_state_protocol(name):
     """VisorLocalScene structurally provides every method the triggers call."""
