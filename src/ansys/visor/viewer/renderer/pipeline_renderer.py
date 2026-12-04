@@ -33,6 +33,7 @@ from ansys.visor.viewer.models.runtime.picking.geometry_pick import GeometryPick
 from ansys.visor.viewer.renderer.base import IRenderer
 from ansys.visor.viewer.vtk.node_pipeline import VtkNodePipeline
 from ansys.visor.viewer.vtk.picking.part_cell_hit import PartCellHit, PickView
+from ansys.visor.viewer.vtk.picking.part_picker import IPartPicker
 from ansys.visor.viewer.vtk.picking.pick_request import PICK_RADIUS_CSS, PickRequest
 from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
 from ansys.visor.viewer.vtk.widgets.geometry_highlight import GeometryHighlight
@@ -482,7 +483,7 @@ class VtkPipelineRenderer(IRenderer):
         """A request at device pixel (x, y), with the miss radius scaled by the current pixel scale."""
         return PickRequest(x=x, y=y, radius_css=PICK_RADIUS_CSS, pixel_scale=self._pixel_scale)
 
-    def _window_picker(self) -> ReferencePicker:
+    def _window_picker(self) -> IPartPicker:
         """The picker for this window's renderer."""
         return ReferencePicker(self._vtk_renderer, self._part_actors)
 
