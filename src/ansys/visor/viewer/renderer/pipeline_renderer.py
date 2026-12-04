@@ -18,6 +18,7 @@ from vtkmodules.vtkCommonCore import vtkObject
 from vtkmodules.vtkCommonDataModel import vtkDataObject
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from vtkmodules.vtkRenderingCore import (
+    vtkActor,
     vtkCamera,
     vtkCellPicker,
     vtkRenderer,
@@ -32,6 +33,8 @@ from ansys.visor.viewer.models.runtime.picking.geometry_pick import GeometryPick
 from ansys.visor.viewer.renderer.base import IRenderer
 from ansys.visor.viewer.vtk.node_pipeline import VtkNodePipeline
 from ansys.visor.viewer.vtk.picking.part_cell_hit import PartCellHit, PickView
+from ansys.visor.viewer.vtk.picking.pick_request import PICK_RADIUS_CSS, PickRequest
+from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
 from ansys.visor.viewer.vtk.widgets.geometry_highlight import GeometryHighlight
 from ansys.visor.viewer.vtk.widgets.visor_bounding_box import VisorBoundingBox
 from ansys.visor.viewer.vtk.widgets.visor_cross_section import VisorCrossSectionWidget
@@ -42,9 +45,6 @@ if TYPE_CHECKING:
     from ansys.visor.viewer.vtk.scene_graph import VisorSceneGraphPartNode
 
 logger = VisorDefaultLogger(__name__)
-
-PART_PICK_TOLERANCE: float = 0.005
-"""Cell-picker tolerance, as a fraction of the render-window diagonal."""
 
 
 class VtkPipelineRenderer(IRenderer):
@@ -60,6 +60,8 @@ class VtkPipelineRenderer(IRenderer):
     # Registered pipelines keyed by scene-graph node id.  Sole owner;
     # mutated exclusively via register_node / deregister_node.
     _pipelines: dict[int, VtkNodePipeline]
+    # Device pixels per CSS pixel; scales the pick miss radius.
+    _pixel_scale: float
 
     def __init__(self) -> None:
         """Build renderer, window, interactor, the widgets' host, the three widgets, then the geometry highlight, in that order."""
@@ -74,6 +76,7 @@ class VtkPipelineRenderer(IRenderer):
         self._cross_section_widget = self._initialize_cross_section_widget()
         self._bounding_box_widget = self._initialize_bounding_box_widget()
         self._geometry_highlight = self._initialize_geometry_highlight()
+        self._pixel_scale = self._initial_highlight_pixel_scale()
 
     # ------------------------------------------------------------------
     # Backend hooks
@@ -471,71 +474,70 @@ class VtkPipelineRenderer(IRenderer):
     # other method.
     # ------------------------------------------------------------------
 
-    def _hit_at(self, renderer: vtkRenderer, x: int, y: int) -> PartCellHit | None:
-        """The part cell under pixel (x, y) of renderer's window, origin bottom-left, part actors only; renders nothing.
+    def _part_actors(self) -> dict[vtkActor, int]:
+        """Every registered pipeline's actor and its node id; the bounding-box outline and the widgets are never pickable."""
+        return {pipe.actor: node_id for node_id, pipe in self._pipelines.items()}
 
-        The pick list holds every registered pipeline's actor and nothing
-        else, so the bounding-box outline and the widgets never hide a part
-        behind them.  A software ray cast through *renderer*'s camera and
-        window size; the actors need not be in *renderer*.
-        """
-        picker = vtkCellPicker()
-        picker.SetTolerance(PART_PICK_TOLERANCE)
-        picker.InitializePickList()
-        for pipe in self._pipelines.values():
-            picker.AddPickList(pipe.actor)
-        picker.PickFromListOn()
-        if not picker.Pick(x, y, 0, renderer):
-            return None
-        picked_actor = picker.GetActor()
-        for node_id, pipe in self._pipelines.items():
-            if pipe.actor is picked_actor:
-                return PartCellHit(
-                    node_id=node_id,
-                    cell_id=picker.GetCellId(),
-                    position=tuple(picker.GetPickPosition()),
-                    dataset=picked_actor.GetMapper().GetInputDataObject(0, 0),
-                )
-        return None
+    def _pick_request(self, x: int, y: int) -> PickRequest:
+        """A request at device pixel (x, y), with the miss radius scaled by the current pixel scale."""
+        return PickRequest(x=x, y=y, radius_css=PICK_RADIUS_CSS, pixel_scale=self._pixel_scale)
+
+    def _window_picker(self) -> ReferencePicker:
+        """The picker for this window's renderer."""
+        return ReferencePicker(self._vtk_renderer, self._part_actors)
+
+    def _view_picker(self, renderer: vtkRenderer) -> ReferencePicker:
+        """The picker for a view renderer; the part actors need not be in it."""
+        return ReferencePicker(renderer, self._part_actors)
+
+    @staticmethod
+    def _hit_text(hit: PartCellHit | None) -> str:
+        """A short log text for a hit, without the dataset."""
+        if hit is None:
+            return "miss"
+        return f"node {hit.node_id} cell {hit.cell_id} position {hit.position}"
 
     def pick_part_at(self, x: int, y: int) -> int | None:
-        """Return the node id of the part under a render-window pixel, origin bottom-left, or None.
+        """Return the node id of the part at a render-window pixel, origin bottom-left, or None.
 
-        *x* and *y* are render-window device pixels.  Only part actors are
-        pickable; see :meth:`_hit_at`.
+        *x* and *y* are render-window device pixels.  The pixel itself is
+        tried first, then the nearest part within the miss radius; only part
+        actors are pickable.  Renders nothing.
         """
-        hit = self._hit_at(self._vtk_renderer, x, y)
-        return hit.node_id if hit is not None else None
+        node_id = self._window_picker().pick_part(self._pick_request(x, y))
+        logger.debug("pick_part_at (%d, %d): node %s", x, y, node_id)
+        return node_id
 
     def pick_geometry_at(self, x: int, y: int, mode: str) -> GeometryPick:
-        """Find the feature of the part cell under a pixel of this window; not found on a miss."""
-        hit = self._hit_at(self._vtk_renderer, x, y)
+        """Find the feature of the part cell at a pixel of this window, picked as in :meth:`pick_part_at`; not found on a miss."""
+        hit = self._window_picker().pick_cell(self._pick_request(x, y))
+        logger.debug("pick_geometry_at (%d, %d): %s", x, y, self._hit_text(hit))
         return hit.find_feature(mode) if hit is not None else NoGeometryPick()
 
     def pick_part_in_view(self, view: PickView, x: int, y: int) -> int | None:
-        """Return the node id of the part under a pixel of a client's window, seen through the client's camera, or None; this window is untouched.
+        """Return the node id of the part at a pixel of a client's window, seen through the client's camera, or None; this window is untouched.
 
         *x* and *y* are device pixels of the client's window, origin
-        bottom-left.  Only part actors are pickable; see :meth:`_hit_at`.
-        The window is held for the whole pick, as in
-        :meth:`pick_geometry_in_view`.
+        bottom-left, picked as in :meth:`pick_part_at`.  The window is held
+        for the whole pick, as in :meth:`pick_geometry_in_view`.
         """
         window = self._view_window(view)
-        hit = self._hit_at(window.GetRenderers().GetFirstRenderer(), x, y)
-        return hit.node_id if hit is not None else None
+        node_id = self._view_picker(window.GetRenderers().GetFirstRenderer()).pick_part(self._pick_request(x, y))
+        logger.debug("pick_part_in_view (%d, %d): node %s", x, y, node_id)
+        return node_id
 
     def pick_geometry_in_view(self, view: PickView, x: int, y: int, mode: str) -> GeometryPick:
-        """Find the feature of the part cell under a pixel of a client's window, seen through the client's camera; this window is untouched.
+        """Find the feature of the part cell at a pixel of a client's window, seen through the client's camera; this window is untouched.
 
         *x* and *y* are device pixels of the client's window, origin
-        bottom-left.  The picker's tolerance is a fraction of the window
-        diagonal, so the view's size matters as much as its camera.  The
-        window is held for the whole pick: a renderer does not keep its
-        window alive, and a renderer whose window is gone no longer resolves
-        the tolerance through the view's size.
+        bottom-left, picked as in :meth:`pick_part_at`.  The miss disc is cut
+        to the view's size, so the view's size matters as much as its
+        camera.  The window is held for the whole pick: a renderer does not
+        keep its window alive, and a renderer whose window is gone has no size.
         """
         window = self._view_window(view)
-        hit = self._hit_at(window.GetRenderers().GetFirstRenderer(), x, y)
+        hit = self._view_picker(window.GetRenderers().GetFirstRenderer()).pick_cell(self._pick_request(x, y))
+        logger.debug("pick_geometry_in_view (%d, %d): %s", x, y, self._hit_text(hit))
         return hit.find_feature(mode) if hit is not None else NoGeometryPick()
 
     def _view_window(self, view: PickView) -> vtkRenderWindow:
@@ -560,11 +562,12 @@ class VtkPipelineRenderer(IRenderer):
         self._present_geometry_highlight()
 
     def set_pixel_scale(self, pixel_scale: float) -> None:
-        """Rescale the geometry highlight to this many device pixels per CSS pixel; requests no frame and pushes nothing.
+        """Rescale the geometry highlight and the pick miss radius to this many device pixels per CSS pixel; requests no frame and pushes nothing.
 
         Server mode's resize path, which calls this, schedules its own frame.
         In client mode the next highlight shown carries the new size.
         """
+        self._pixel_scale = pixel_scale
         self._geometry_highlight.set_pixel_scale(pixel_scale)
 
     # ------------------------------------------------------------------
@@ -582,7 +585,7 @@ class VtkPipelineRenderer(IRenderer):
         interactor.SetInteractorStyle(vtkInteractorStyleTrackballCamera())
         # vtkCellPicker so GetCellId() is available on the WASM side.
         cell_picker = vtkCellPicker()
-        cell_picker.SetTolerance(PART_PICK_TOLERANCE)
+        cell_picker.SetTolerance(0.0)
         interactor.SetPicker(cell_picker)
         return interactor
 
