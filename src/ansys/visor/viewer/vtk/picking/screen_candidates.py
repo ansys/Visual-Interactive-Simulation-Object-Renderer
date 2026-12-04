@@ -130,33 +130,39 @@ def _projected_xy(points: np.ndarray, world_to_display: np.ndarray) -> tuple[np.
     return homogeneous[:, 0] / safe_w, homogeneous[:, 1] / safe_w, ahead
 
 
-def _cells_meeting(
-    cells: vtkCellArray,
-    xs: np.ndarray,
-    ys: np.ndarray,
-    ahead: np.ndarray,
-    square: tuple[float, float, float, float],
+def _outcodes(
+    xs: np.ndarray, ys: np.ndarray, ahead: np.ndarray, square: tuple[float, float, float, float]
 ) -> np.ndarray:
-    """Local ids of the array's cells whose projected bbox meets the square, or that have a point at or behind the eye."""
-    if not cells.GetNumberOfCells():
-        return np.empty(0, dtype=np.int64)
+    """Per point, a uint8 with one bit for each side of the square (x0, x1, y0, y1) the point lies strictly beyond; 0 for a point at or behind the eye."""
     x0, x1, y0, y1 = square
+    codes = (xs < x0).view(np.uint8)
+    codes = codes | ((xs > x1).view(np.uint8) << 1)
+    codes |= (ys < y0).view(np.uint8) << 2
+    codes |= (ys > y1).view(np.uint8) << 3
+    codes[~ahead] = 0
+    return codes
+
+
+def _cells_meeting(cells: vtkCellArray, codes: np.ndarray) -> np.ndarray:
+    """Local ids of the array's cells whose projected bbox meets the square: no side has every point of the cell beyond it.  A point at or behind the eye has code 0, so its cells are always kept."""
+    count = cells.GetNumberOfCells()
+    if not count:
+        return np.empty(0, dtype=np.int64)
+    size = cells.IsHomogeneous()
+    if size > 0:
+        # Every cell has size points: AND the codes column by column, with no per-cell reduction.
+        connectivity = vtk_to_numpy(cells.GetConnectivityArray()).reshape(count, size)
+        beyond = codes[connectivity[:, 0]]
+        for column in range(1, size):
+            beyond &= codes[connectivity[:, column]]
+        return np.flatnonzero(beyond == 0)
     offsets, connectivity = _offsets_connectivity(cells)
     starts = offsets[:-1]
     filled = np.flatnonzero(offsets[1:] > starts)
     if not filled.size:
         return np.empty(0, dtype=np.int64)
-    begin = starts[filled]
-    cx = xs[connectivity]
-    cy = ys[connectivity]
-    behind = ~np.logical_and.reduceat(ahead[connectivity], begin)
-    meets = (
-        (np.maximum.reduceat(cx, begin) >= x0)
-        & (np.minimum.reduceat(cx, begin) <= x1)
-        & (np.maximum.reduceat(cy, begin) >= y0)
-        & (np.minimum.reduceat(cy, begin) <= y1)
-    )
-    return filled[behind | meets]
+    beyond = np.bitwise_and.reduceat(codes[connectivity], starts[filled])
+    return filled[beyond == 0]
 
 
 def candidate_cells(
@@ -164,10 +170,11 @@ def candidate_cells(
 ) -> np.ndarray:
     """Ids of cells whose projected bbox meets the square, in vtkPolyData id order (verts, lines, polys, strips); a cell with a point at or behind the eye is always a candidate."""
     xs, ys, ahead = _projected_xy(_points(polydata), world_to_display)
+    codes = _outcodes(xs, ys, ahead, square)
     found: list[np.ndarray] = []
     first_id = 0
     for cells in _cell_arrays(polydata):
-        found.append(first_id + _cells_meeting(cells, xs, ys, ahead, square))
+        found.append(first_id + _cells_meeting(cells, codes))
         first_id += cells.GetNumberOfCells()
     return np.concatenate(found)
 
@@ -185,10 +192,11 @@ def line_candidate_cells(
     ys = np.zeros(len(points))
     ahead = np.ones(len(points), dtype=bool)
     xs[used], ys[used], ahead[used] = _projected_xy(points[used], world_to_display)
+    codes = _outcodes(xs, ys, ahead, square)
     return np.concatenate(
         (
-            _cells_meeting(verts, xs, ys, ahead, square),
-            verts.GetNumberOfCells() + _cells_meeting(lines, xs, ys, ahead, square),
+            _cells_meeting(verts, codes),
+            verts.GetNumberOfCells() + _cells_meeting(lines, codes),
         )
     )
 

@@ -17,6 +17,7 @@ from ansys.visor.viewer.vtk.picking.pick_request import PickRequest
 from ansys.visor.viewer.vtk.picking.screen_candidates import (
     CandidateRayCaster,
     PickTarget,
+    bounds_meet_square,
     candidate_cells,
     world_to_display_matrix,
 )
@@ -70,9 +71,16 @@ class ReferencePicker:
     def prefiltered_target(
         self, node_id: int, actor: vtkActor, request: PickRequest, world_to_display: np.ndarray
     ) -> PickTarget | None:
-        """A candidate target of the part's cells whose projected bounds meet the disc square; None if none do."""
+        """A candidate target of the part's cells whose projected bounds meet the disc square; None if none do.
+
+        A part whose projected bounding box misses the square is skipped
+        before any per-cell test.
+        """
         whole = PickTarget.whole_part(node_id, actor)
-        cell_ids = candidate_cells(whole.dataset, world_to_display, request.disc_square(whole.line_margin_px()))
+        square = request.disc_square(whole.line_margin_px())
+        if not bounds_meet_square(whole.dataset, world_to_display, square):
+            return None
+        cell_ids = candidate_cells(whole.dataset, world_to_display, square)
         return PickTarget.candidates(node_id, actor, cell_ids) if cell_ids.size else None
 
     def _disc_hit(self, parts: Mapping[vtkActor, int], request: PickRequest) -> PartCellHit | None:
