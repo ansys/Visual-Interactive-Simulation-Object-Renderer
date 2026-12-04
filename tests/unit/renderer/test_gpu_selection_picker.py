@@ -1,18 +1,20 @@
 """
-Tests for GpuSelectionPicker: parity with the reference picker on drawn
-surface scenes, the nearest depth within a ring, seeing through non-part
-props, and restoring their flags.
+Tests for GpuSelectionPicker: part and cell parity with the reference picker
+on drawn surface scenes, cell parity on sub-pixel slivers at a sphere's pole,
+the nearest depth within a ring, seeing through non-part props, and restoring
+their flags.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 # Registers the OpenGL2 factory overrides, so vtkRenderWindow() is concrete.
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
-from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonCore import reference, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkIOXML import vtkXMLMultiBlockDataReader
@@ -21,6 +23,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
 from ansys.visor.viewer.renderer.gpu_selection_picker import GpuSelectionPicker
 from ansys.visor.viewer.vtk.picking.pick_request import PickRequest
 from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
+from ansys.visor.viewer.vtk.picking.screen_candidates import world_to_display_matrix
 
 _MANY_BLOCKS = Path(__file__).parents[2] / "files" / "many_blocks" / "many_blocks.vtm"
 
@@ -87,6 +90,14 @@ class _Scene:
     def reference_pick(self, x, y, radius_css=6.0):
         picker = ReferencePicker(self.renderer, lambda: self.parts)
         return picker.pick_part(PickRequest(x=x, y=y, radius_css=radius_css, pixel_scale=1.0))
+
+    def gpu_cell(self, x, y, radius_css=6.0):
+        picker = GpuSelectionPicker(self.renderer, lambda: self.parts)
+        return picker.pick_cell(PickRequest(x=x, y=y, radius_css=radius_css, pixel_scale=1.0))
+
+    def reference_cell(self, x, y, radius_css=6.0):
+        picker = ReferencePicker(self.renderer, lambda: self.parts)
+        return picker.pick_cell(PickRequest(x=x, y=y, radius_css=radius_css, pixel_scale=1.0))
 
 
 def _flat_scene(size=20):
@@ -254,3 +265,132 @@ def test_gpu_part_pick_restores_pickable_flags():
 
     assert scene.gpu_pick(10, 10) == 4
     assert (part.GetPickable(), pickable.GetPickable(), unpickable.GetPickable()) == (1, 1, 0)
+
+
+# ---------------------------------------------------------------------------
+# Cell picks: parity with the reference picker
+# ---------------------------------------------------------------------------
+
+
+def _on_cell(hit, position):
+    """True when position lies on hit's cell, edges included, within 1e-10 of the part's bounds diagonal."""
+    cell = hit.dataset.GetCell(hit.cell_id)
+    distance2 = reference(0.0)
+    cell.EvaluatePosition(
+        list(position), [0.0, 0.0, 0.0], reference(0), [0.0, 0.0, 0.0], distance2, [0.0] * cell.GetNumberOfPoints()
+    )
+    limit = 1e-10 * hit.dataset.GetLength()
+    return float(distance2) <= limit * limit
+
+
+def _cell_mismatches(scene, pixels):
+    """(pixel, reference, gpu) wherever the nodes differ, or neither holds: the positions agree within 1e-9 and the cells are equal or the reference position is on the GPU cell; the GPU position is on the GPU cell and projects within 0.01 px of the reference position."""
+    world_to_display = world_to_display_matrix(scene.renderer)
+
+    def display_xy(position):
+        homogeneous = world_to_display @ np.array([*position, 1.0])
+        return homogeneous[:2] / homogeneous[3]
+
+    mismatches = []
+    for pixel in pixels:
+        reference_hit = scene.reference_cell(*pixel)
+        gpu = scene.gpu_cell(*pixel)
+        if reference_hit is None or gpu is None:
+            if reference_hit is not gpu:
+                mismatches.append((pixel, reference_hit, gpu))
+            continue
+        exact = gpu.position == pytest.approx(reference_hit.position, abs=1e-9) and (
+            gpu.cell_id == reference_hit.cell_id or _on_cell(gpu, reference_hit.position)
+        )
+        drawn = (
+            _on_cell(gpu, gpu.position)
+            and np.linalg.norm(display_xy(gpu.position) - display_xy(reference_hit.position)) <= 0.01
+        )
+        if gpu.node_id != reference_hit.node_id or not (exact or drawn):
+            mismatches.append(
+                (
+                    pixel,
+                    (reference_hit.node_id, reference_hit.cell_id, reference_hit.position),
+                    (gpu.node_id, gpu.cell_id, gpu.position),
+                )
+            )
+    return mismatches
+
+
+@pytest.mark.parametrize("scene_name", list(_SCENES))
+def test_gpu_cell_pick_matches_the_reference(scene_name):
+    """Every pixel of a drawn 20 × 20 window, at the 6 px miss radius: the GPU node, cell and position are the reference's."""
+    scene = _SCENES[scene_name]()
+    scene.window.Render()
+    pixels = [(x, y) for y in range(20) for x in range(20)]
+
+    assert {scene.reference_cell(*pixel) is None for pixel in pixels} == {True, False}
+    assert _cell_mismatches(scene, pixels) == []
+
+
+def _offset_pole_scene():
+    """Orthographic down -z onto the north pole of a resolution-512 sphere, 0.002 units per pixel, shifted off the meridian lattice, drawn."""
+    offset = (0.000317, 0.000211)
+    scene = _Scene(
+        20, 20, position=(offset[0], offset[1], 10.0), focal_point=(offset[0], offset[1], 0.0), parallel_scale=0.02
+    )
+    scene.add(1, _sphere(0.5, 512))
+    scene.window.Render()
+    return scene
+
+
+def test_gpu_cell_pick_matches_the_reference_at_the_pole():
+    """Every cell is a sub-pixel sliver of the pole fan or the rings next to it."""
+    scene = _offset_pole_scene()
+    pixels = [(x, y) for y in range(20) for x in range(20)]
+
+    assert _cell_mismatches(scene, pixels) == []
+
+
+def test_gpu_cell_pick_never_uses_the_reference_on_a_drawn_window(monkeypatch):
+    """With the reference picker raising, every pixel of the drawn offset pole view still hits the front surface."""
+    scene = _offset_pole_scene()
+
+    def raise_(self, request):
+        raise AssertionError("reference pick_cell called")
+
+    monkeypatch.setattr(ReferencePicker, "pick_cell", raise_)
+    hits = [scene.gpu_cell(x, y) for y in range(20) for x in range(20)]
+
+    assert all(hit is not None and hit.node_id == 1 and hit.position[2] > 0.0 for hit in hits)
+
+
+@pytest.mark.parametrize(
+    ("pixel", "centre"),
+    [((2, 2), (-0.015, -0.015)), ((9, 9), (-0.001, -0.001))],
+    ids=["outer", "inner"],
+)
+def test_gpu_cell_pick_hits_the_front_on_a_shared_edge(pixel, centre):
+    """Down -z onto the pole of a resolution-512 sphere, centred, 0.002 units per pixel: a diagonal pixel's centre lies on a meridian edge, and the hit is that centre on the front surface."""
+    scene = _Scene(20, 20, position=(0.0, 0.0, 10.0), focal_point=(0.0, 0.0, 0.0), parallel_scale=0.02)
+    scene.add(1, _sphere(0.5, 512))
+    scene.window.Render()
+
+    position = scene.gpu_cell(*pixel).position
+
+    assert position[:2] == pytest.approx(centre, abs=1e-9)
+    assert position[2] > 0.0
+
+
+def test_gpu_cell_pick_restores_pickable_flags():
+    """After a cell pick every prop's flag reads as before: the part hit 1, a part outside the disc 1, a pickable non-part 1, an unpickable one 0."""
+    scene = _flat_scene()
+    part = scene.add(4, _quad(-0.5, 0.5, -0.5, 0.5, 0.0))
+    far_part = scene.add(5, _quad(0.8, 1.0, 0.8, 1.0, 0.0))
+    pickable = scene.add_prop(_quad(-2.0, 2.0, -2.0, 2.0, 0.5))
+    unpickable = scene.add_prop(_quad(-2.0, 2.0, -2.0, 2.0, 0.6))
+    unpickable.PickableOff()
+    scene.window.Render()
+
+    assert scene.gpu_cell(10, 10, radius_css=2.0).node_id == 4
+    assert (part.GetPickable(), far_part.GetPickable(), pickable.GetPickable(), unpickable.GetPickable()) == (
+        1,
+        1,
+        1,
+        0,
+    )

@@ -15,7 +15,7 @@ a hit on the clipped side of a clipping plane is no hit.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
@@ -478,6 +478,15 @@ class CandidateRayCaster:
 
     def first_hit(self, renderer: vtkRenderer, rings: Sequence[Sequence[tuple[int, int]]]) -> PartCellHit | None:
         """The nearest-depth hit of the first ring with any hit."""
+        return self.first_hit_with_drawn(renderer, rings, self._nothing_drawn)
+
+    def first_hit_with_drawn(
+        self,
+        renderer: vtkRenderer,
+        rings: Sequence[Sequence[tuple[int, int]]],
+        drawn_hit: Callable[[int, int], PartCellHit | None],
+    ) -> PartCellHit | None:
+        """As first_hit, with drawn_hit's answer at each pixel no ray or plane test hit competing by depth with the other pixels' hits."""
         if not self._targets:
             return None
         world_to_display = world_to_display_matrix(renderer)
@@ -505,9 +514,11 @@ class CandidateRayCaster:
             best: tuple[float, PartCellHit] | None = None
             for px, py in ring:
                 cx, cy = px + 0.5, py + 0.5
+                ray_hit = False
                 if picker.Pick(cx, cy, 0.0, renderer):
                     target = by_actor.get(picker.GetActor())
                     if target is not None:
+                        ray_hit = True
                         position = tuple(picker.GetPickPosition())
                         depth = self._depth(position, world_to_display)
                         if best is None or depth < best[0] - DEPTH_EPSILON:
@@ -526,6 +537,7 @@ class CandidateRayCaster:
                         found = projected.nearest_at((cx, cy), near, far)
                         if found is None:
                             continue
+                        ray_hit = True
                         cell_id, position, depth = found
                         if best is None or depth < best[0] - DEPTH_EPSILON:
                             best = (
@@ -534,6 +546,11 @@ class CandidateRayCaster:
                                     node_id=target.node_id, cell_id=cell_id, position=position, dataset=target.dataset
                                 ),
                             )
+                drawn = None if ray_hit else drawn_hit(px, py)
+                if drawn is not None:
+                    depth = self._depth(drawn.position, world_to_display)
+                    if best is None or depth < best[0] - DEPTH_EPSILON:
+                        best = (depth, drawn)
                 for target, projected in line_cells:
                     found = projected.nearest_at((cx, cy))
                     if found is None:
@@ -548,6 +565,11 @@ class CandidateRayCaster:
                         )
             if best is not None:
                 return best[1]
+        return None
+
+    @staticmethod
+    def _nothing_drawn(x: int, y: int) -> PartCellHit | None:
+        """No drawn hit at any pixel."""
         return None
 
     @staticmethod

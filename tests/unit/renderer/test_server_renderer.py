@@ -222,7 +222,7 @@ class _ObservedServerRenderer(ServerRenderer):
 
 
 def test_never_renders(requester, publisher):
-    """No write renders the window, and neither does a part pick on a window that has never been drawn."""
+    """No write renders the window, and neither does a part or geometry pick on a window that has never been drawn."""
     r = _ObservedServerRenderer((0.2, 0.4, 0.6), requester, publisher)
     _register_part(r)
     r.reset_camera(PART_BOUNDS)
@@ -232,6 +232,7 @@ def test_never_renders(requester, publisher):
     r.update_actor_count(1)
     r.set_viewport_size(64, 48)
     r.pick_part_at(32, 24)
+    r.pick_geometry_at(32, 24, "vertex")
     r.render()
     assert r.render_starts == 0
 
@@ -383,6 +384,7 @@ def test_pick_geometry_at_finds_the_face_of_a_plane_part(requester, publisher):
     source = vtkPlaneSource()
     source.Update()
     r = _renderer_with_part(requester, publisher, source.GetOutput(), [-0.5, 0.5, -0.5, 0.5, 0.0, 0.0])
+    r.render_window.Render()
 
     assert r.pick_geometry_at(150, 150, "face") == FacePick(
         area=1.0,
@@ -391,6 +393,7 @@ def test_pick_geometry_at_finds_the_face_of_a_plane_part(requester, publisher):
 
 
 def test_pick_geometry_at_miss_is_not_found(renderer):
+    renderer.render_window.Render()
     assert renderer.pick_geometry_at(2, 2, "vertex") == NoGeometryPick()
 
 
