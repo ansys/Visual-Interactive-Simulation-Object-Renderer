@@ -87,7 +87,9 @@ orchestration, are not installed.
 The latest releases must be mutually compatible with the current Visor wheel
 and Python runtime. Conflicts fail installation rather than falling back to
 older SAF versions. Prereleases are excluded. Other dependencies resolve fresh
-within their declared requirements. Installations are therefore intentionally
+within their declared requirements. The fixture manifest temporarily caps
+`opentelemetry-sdk<1.46` because `ansys-saf-glow-engine` 2.5.0 and 2.6.0 import a
+private module that 1.46 removed; remove the cap once GLOW supports 1.46+. Installations are therefore intentionally
 not reproducible across release dates. A direct `pip install` of the fixture
 alone does not enforce this policy.
 
