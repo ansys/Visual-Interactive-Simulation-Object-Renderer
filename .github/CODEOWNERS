@@ -17,8 +17,8 @@
 # anywhere in your repository.
 #apps/ @octocat
 
-pyproject.toml @margalva @LKasianAnsys
+pyproject.toml @margalva @LKasianAnsys @vsama98
 
 # define an owner for the CODEOWNERS file itself
-/.github/ @margalva
-/.github/CODEOWNERS @margalva @LKasianAnsys
+/.github/ @margalva @vsama98
+/.github/CODEOWNERS @margalva @LKasianAnsys @vsama98
