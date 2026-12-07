@@ -25,6 +25,7 @@ from vtkmodules.vtkRenderingCore import (
     vtkRenderWindow,
     vtkRenderWindowInteractor,
 )
+from vtkmodules.vtkRenderingOpenGL2 import vtkGenericOpenGLRenderWindow
 
 from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
 from ansys.visor.viewer.models.common.visor_camera_state import VisorCameraState
@@ -542,10 +543,9 @@ class VtkPipelineRenderer(IRenderer):
         return hit.find_feature(mode) if hit is not None else NoGeometryPick()
 
     def _view_window(self, view: PickView) -> vtkRenderWindow:
-        """A never-rendered off-screen window of the view's size, holding one renderer whose camera is written from the record."""
+        """A never-rendered window of the view's size with no graphics context, holding one renderer whose camera is written from the record."""
         renderer = vtkRenderer()
-        window = vtkRenderWindow()
-        window.SetOffScreenRendering(1)
+        window = vtkGenericOpenGLRenderWindow()
         window.SetSize(view.width, view.height)
         window.AddRenderer(renderer)
         self._write_camera_fields(renderer.GetActiveCamera(), view.camera_state)
