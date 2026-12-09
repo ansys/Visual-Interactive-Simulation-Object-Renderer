@@ -120,20 +120,24 @@ def test_paraview_app_reports_paraview_mode(mock_server, area_cls):
 
 
 def test_paraview_app_streams_every_frame_at_one_quality(mock_server, area_cls):
-    """When the server is ready, the view handler is built with equal interactive and still qualities."""
+    """When the server is ready, the scheduler is built with equal interactive and still qualities, and the view handler with trame-rca's render on interaction off."""
     rca_window = MagicMock(name="rca_window")
     _build(mock_server, rca_window=rca_window)
-    area = area_cls.return_value
 
-    for handler in mock_server.controller.handlers["on_server_ready"]:
-        handler()
+    with patch("ansys.visor.viewer.app.trame.server_app.RcaImageRenderScheduler") as scheduler_cls:
+        with patch("ansys.visor.viewer.app.trame.server_app.RcaViewAdapter") as adapter_cls:
+            for handler in mock_server.controller.handlers["on_server_ready"]:
+                handler()
 
-    area.create_view_handler.assert_called_once_with(
+    scheduler_cls.assert_called_once_with(
         rca_window,
-        encoder="jpeg",
         target_fps=30.0,
         interactive_quality=90,
         still_quality=90,
+        rca_encoder="jpeg",
+    )
+    adapter_cls.assert_called_once_with(
+        rca_window, "view", scheduler=scheduler_cls.return_value, do_schedule_render_on_interaction=False
     )
 
 

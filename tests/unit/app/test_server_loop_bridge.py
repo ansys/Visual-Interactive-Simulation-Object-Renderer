@@ -19,6 +19,7 @@ from ansys.visor.viewer.app.trame.async_runner import AsyncRunner
 from ansys.visor.viewer.app.trame.server_loop_bridge import ServerLoopBridge
 from ansys.visor.viewer.renderer.server_renderer import ServerRenderer
 from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 from tests.helpers.utils.locks import lock_held_by_another_thread
 
 WAIT_TIMEOUT_S = 5.0
@@ -102,7 +103,14 @@ def lock() -> threading.RLock:
 @pytest.fixture
 def window(bound_bridge, lock) -> VisorRcaWindow:
     renderer = ServerRenderer((0.2, 0.4, 0.6), bound_bridge, MagicMock(name="camera_publisher"))
-    return VisorRcaWindow(_NeverCapture(), renderer, lock, bound_bridge.retry_frame)
+    return VisorRcaWindow(
+        _NeverCapture(),
+        renderer,
+        lock,
+        bound_bridge.retry_frame,
+        bound_bridge.request_frame,
+        ViewParameterReader(renderer.active_camera, renderer.widget_representations),
+    )
 
 
 def test_two_locked_calls_leave_one_pending_retry(window, lock, runner):

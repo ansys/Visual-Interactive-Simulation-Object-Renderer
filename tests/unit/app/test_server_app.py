@@ -4,9 +4,9 @@ render-window size a client's size report gives.
 
 The shared triggers' coordinator and payload behaviour is pinned in
 ``test_local_app.py`` and its sibling modules and is not restated here.
-``RemoteControlledArea`` is replaced by a double, so nothing here builds a
-real render scheduler; the real stream is exercised in
-``tests/integration/test_server_stream.py``.
+``RemoteControlledArea`` is replaced by a double, and the render scheduler by
+a double or a patch, so nothing here builds a real render scheduler; the real
+stream is exercised in ``tests/integration/test_server_stream.py``.
 """
 
 import threading
@@ -14,11 +14,12 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
-from trame_rca.view_adapter import RcaViewAdapter
+from vtkmodules.vtkRenderingCore import vtkCamera
 
 from ansys.visor.viewer.app.trame.server_app import ServerApp
 from ansys.visor.viewer.models.runtime.picking.geometry_pick import EdgePick
 from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 
 # The exact 25 trigger names ServerApp registers: the 22 shared with every
 # rendering mode, plus its own three.  Written out by hand, not derived from the
@@ -204,24 +205,33 @@ def test_set_dark_theme_rejects_bad_payload(mock_server, area_cls):
 
 
 def test_server_ready_builds_handler_and_binds(mock_server, area_cls):
-    """When the server is ready, the view handler is built over the RCA window
-    with the JPEG encoder, and the bridge is bound to that handler."""
+    """When the server is ready, a JPEG scheduler and a view handler with
+    trame-rca's render on interaction off are built over the RCA window, the
+    handler is added to the area, and the bridge is bound to it."""
     rca_window = MagicMock(name="rca_window")
     bridge = MagicMock(name="bridge")
     _build(mock_server, rca_window=rca_window, bridge=bridge)
     area = area_cls.return_value
 
-    for handler in mock_server.controller.handlers["on_server_ready"]:
-        handler()
+    with (
+        patch("ansys.visor.viewer.app.trame.server_app.RcaImageRenderScheduler") as scheduler_cls,
+        patch("ansys.visor.viewer.app.trame.server_app.RcaViewAdapter") as adapter_cls,
+    ):
+        for handler in mock_server.controller.handlers["on_server_ready"]:
+            handler()
 
-    area.create_view_handler.assert_called_once_with(
+    scheduler_cls.assert_called_once_with(
         rca_window,
-        encoder="jpeg",
         target_fps=30.0,
         interactive_quality=60,
         still_quality=90,
+        rca_encoder="jpeg",
     )
-    bridge.bind.assert_called_once_with(area.create_view_handler.return_value)
+    adapter_cls.assert_called_once_with(
+        rca_window, "view", scheduler=scheduler_cls.return_value, do_schedule_render_on_interaction=False
+    )
+    area.add_view_handler.assert_called_once_with(adapter_cls.return_value)
+    bridge.bind.assert_called_once_with(adapter_cls.return_value)
 
 
 class _RecordingScheduler:
@@ -268,14 +278,23 @@ def test_client_resize_sizes_render_window(mock_server, area_cls):
     window 601 x 451 device pixels at the next frame: the handler ServerApp
     builds neither rescales nor caps the size."""
     renderer = _SizeRecordingRenderer()
-    rca_window = VisorRcaWindow(_StillCapture(), renderer, threading.RLock(), lambda: None)
-    bridge = MagicMock(name="bridge")
-    area_cls.return_value.create_view_handler.side_effect = lambda window, **_: RcaViewAdapter(
-        window, "view", scheduler=_RecordingScheduler(window)
+    camera = vtkCamera()
+    rca_window = VisorRcaWindow(
+        _StillCapture(),
+        renderer,
+        threading.RLock(),
+        lambda: None,
+        lambda: None,
+        ViewParameterReader(lambda: camera, ()),
     )
+    bridge = MagicMock(name="bridge")
     _build(mock_server, rca_window=rca_window, bridge=bridge)
-    for handler in mock_server.controller.handlers["on_server_ready"]:
-        handler()
+    with patch(
+        "ansys.visor.viewer.app.trame.server_app.RcaImageRenderScheduler",
+        side_effect=lambda window, **_: _RecordingScheduler(window),
+    ):
+        for handler in mock_server.controller.handlers["on_server_ready"]:
+            handler()
     view_handler = bridge.bind.call_args.args[0]
 
     view_handler.update_size("ServerCanvas", {"w": 401, "h": 301, "p": 1.5})
