@@ -17,7 +17,7 @@ from trame_rca.schedulers import RcaImageRenderScheduler
 from ansys.visor.viewer.app.trame.paraview_app import ParaviewApp
 from ansys.visor.viewer.core.visor_enums import RenderingMode
 
-# The exact 25 trigger names, each registered once.  Written out by hand, not
+# The exact 26 trigger names, each registered once.  Written out by hand, not
 # derived from the production trigger list.
 PARAVIEW_APP_TRIGGER_NAMES = sorted(
     [
@@ -43,6 +43,7 @@ PARAVIEW_APP_TRIGGER_NAMES = sorted(
         "set_panel_top_right_legend_collapsed",
         "set_panel_top_right_tab_index",
         "set_geometry_highlight",
+        "set_time_step",
         "pick_part_at",
         "pick_geometry_at",
         "set_dark_theme",
@@ -100,7 +101,7 @@ def _build(mock_server, rca_window=None, bridge=None):
 
 
 def test_paraview_app_registers_each_trigger_once(mock_server, area_cls):
-    """The registered trigger names are exactly the hand-written 25, none twice."""
+    """The registered trigger names are exactly the hand-written 26, none twice."""
     _build(mock_server)
 
     names = sorted(call.args[0] for call in mock_server.trigger.call_args_list)

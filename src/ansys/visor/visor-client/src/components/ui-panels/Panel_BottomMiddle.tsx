@@ -12,6 +12,7 @@ export const Panel_BottomMiddle: FC<{
 }> = ({ visorState, onLoad }) => {
     const tableElemId = `tableElem-${crypto.randomUUID()}`;
     const selectionModeContainerId = `selMode-${crypto.randomUUID()}`;
+    const temporalContainerId = `temporal-${crypto.randomUUID()}`;
     useEffect(() => {
         const perspectiveOrthographicButton = AwcIcons.getWatchIcon(null, 5, true, [
             'theme-hover-background-3',
@@ -182,6 +183,262 @@ export const Panel_BottomMiddle: FC<{
         cleanupFuncs.push(() => document.removeEventListener('click', closePopupOnOutsideClick));
         cleanupFuncs.push(() => removeFromPortal(popup));
         //////////////////////////
+        // VTKHDF time-step scrubber (hover popup with prev / next)
+        const temporalContainer = document.getElementById(temporalContainerId) as HTMLDivElement;
+        const temporalInfo = visorState.getTemporalTimeSeriesInfo();
+
+        if (temporalInfo != null) {
+            temporalContainer.style.display = 'inline-block';
+
+            const timeButton = AwcIcons.getEventHistoryIcon(null, 5, true, [
+                'theme-hover-background-3',
+            ]);
+            const temporalPopup = document.createElement('div');
+            temporalPopup.className = 'theme-panel-1';
+            temporalPopup.style.cssText = `
+                position: fixed;
+                display: none;
+                flex-direction: row;
+                align-items: center;
+                gap: 6px;
+                padding: 6px 8px;
+                border-radius: 4px;
+                z-index: 1000;
+                white-space: nowrap;
+            `;
+            appendToPortal(temporalPopup);
+
+            const prevButton = AwcIcons.getArrowHeadLeftIcon(null, 5, true, [
+                'theme-hover-background-3',
+            ]);
+            const nextButton = AwcIcons.getArrowHeadRightIcon(null, 5, true, [
+                'theme-hover-background-3',
+            ]);
+            prevButton.style.cursor = 'pointer';
+            nextButton.style.cursor = 'pointer';
+            const stepLabel = document.createElement('span');
+            stepLabel.style.cssText = 'min-width: 3.5em; text-align: center; font-size: 12px;';
+
+            const PLAY_INTERVAL_MS = 400;
+
+            const datasetId = temporalInfo.datasetId;
+            const stepCount = Number(temporalInfo.timeStepCount);
+            let stepIndex = Number(temporalInfo.timeStepIndex);
+            let scrubbing = false;
+            let playing = false;
+            let playTimer: ReturnType<typeof setTimeout> | null = null;
+
+            const syncLabel = () => {
+                stepLabel.textContent = `${stepIndex + 1} / ${stepCount}`;
+            };
+            const syncDisabled = () => {
+                const atFirst = stepIndex <= 0;
+                const atLast = stepIndex >= stepCount - 1;
+                prevButton.style.opacity = atFirst || scrubbing ? '0.35' : '1';
+                prevButton.style.cursor = atFirst || scrubbing ? 'default' : 'pointer';
+                nextButton.style.opacity = atLast || scrubbing ? '0.35' : '1';
+                nextButton.style.cursor = atLast || scrubbing ? 'default' : 'pointer';
+            };
+
+            const showTemporalPopup = () => {
+                temporalPopup.style.display = 'flex';
+                const rect = timeButton.getBoundingClientRect();
+                temporalPopup.style.left = `${rect.left + rect.width / 2}px`;
+                temporalPopup.style.top = `${rect.top}px`;
+                temporalPopup.style.transform =
+                    'translateX(-50%) translateY(-100%) translateY(-4px)';
+                syncLabel();
+                syncDisabled();
+            };
+
+            const hideTemporalPopup = () => {
+                temporalPopup.style.display = 'none';
+            };
+
+            const goToStep = async (targetStep: number) => {
+                if (scrubbing || targetStep === stepIndex) {
+                    return;
+                }
+                if (targetStep < 0 || targetStep >= stepCount) {
+                    return;
+                }
+                scrubbing = true;
+                syncDisabled();
+                try {
+                    await visorState.setTimeStepAsync(datasetId, targetStep);
+                    stepIndex = targetStep;
+                    syncLabel();
+                } finally {
+                    scrubbing = false;
+                    syncDisabled();
+                }
+            };
+
+            const applyStep = async (delta: number) => {
+                if (delta === 0) {
+                    return;
+                }
+                await goToStep(stepIndex + delta);
+            };
+
+            let playPauseButton: HTMLElement = AwcIcons.getPlayIcon(null, 5, true, [
+                'theme-hover-background-3',
+            ]);
+            playPauseButton.style.cursor = 'pointer';
+
+            const wirePlayPauseButton = () => {
+                playPauseButton.onclick = (e) => {
+                    e.stopPropagation();
+                    if (playing) {
+                        stopPlaying();
+                    } else {
+                        startPlaying();
+                    }
+                };
+            };
+
+            let playPauseTooltipCleanup: (() => void) | null = null;
+            const refreshPlayPauseTooltip = () => {
+                playPauseTooltipCleanup?.();
+                playPauseTooltipCleanup = makeTooltip(
+                    playPauseButton,
+                    playing ? 'Pause' : 'Play time series'
+                );
+            };
+
+            const mountPlayPauseButton = () => {
+                playPauseButton.remove();
+                playPauseButton = playing
+                    ? AwcIcons.getPauseIcon(null, 5, true, ['theme-hover-background-3'])
+                    : AwcIcons.getPlayIcon(null, 5, true, ['theme-hover-background-3']);
+                playPauseButton.style.cursor = 'pointer';
+                wirePlayPauseButton();
+                temporalPopup.insertBefore(playPauseButton, stepLabel);
+                refreshPlayPauseTooltip();
+            };
+
+            const scheduleNextPlaybackFrame = () => {
+                if (!playing) {
+                    return;
+                }
+                playTimer = window.setTimeout(() => {
+                    if (!playing) {
+                        return;
+                    }
+                    void (async () => {
+                        const nextStep = stepIndex >= stepCount - 1 ? 0 : stepIndex + 1;
+                        await goToStep(nextStep);
+                        scheduleNextPlaybackFrame();
+                    })();
+                }, PLAY_INTERVAL_MS);
+            };
+
+            const stopPlaying = () => {
+                playing = false;
+                if (playTimer !== null) {
+                    clearTimeout(playTimer);
+                    playTimer = null;
+                }
+                mountPlayPauseButton();
+                syncDisabled();
+            };
+
+            const startPlaying = () => {
+                if (stepCount <= 1) {
+                    return;
+                }
+                playing = true;
+                mountPlayPauseButton();
+                syncDisabled();
+                scheduleNextPlaybackFrame();
+            };
+
+            temporalPopup.appendChild(prevButton);
+            wirePlayPauseButton();
+            temporalPopup.appendChild(playPauseButton);
+            temporalPopup.appendChild(stepLabel);
+            temporalPopup.appendChild(nextButton);
+            refreshPlayPauseTooltip();
+
+            cleanupFuncs.push(makeTooltip(timeButton, 'Time steps'));
+            cleanupFuncs.push(makeTooltip(prevButton, 'Previous time step'));
+            cleanupFuncs.push(makeTooltip(nextButton, 'Next time step'));
+            cleanupFuncs.push(() => playPauseTooltipCleanup?.());
+            cleanupFuncs.push(() => stopPlaying());
+
+            prevButton.onclick = (e) => {
+                e.stopPropagation();
+                if (playing) {
+                    stopPlaying();
+                }
+                if (stepIndex > 0 && !scrubbing) {
+                    void applyStep(-1);
+                }
+            };
+            nextButton.onclick = (e) => {
+                e.stopPropagation();
+                if (playing) {
+                    stopPlaying();
+                }
+                if (stepIndex < stepCount - 1 && !scrubbing) {
+                    void applyStep(1);
+                }
+            };
+
+            let popupOpen = false;
+            let popupHover = false;
+
+            timeButton.onclick = (e) => {
+                e.stopPropagation();
+                popupOpen = !popupOpen;
+                if (popupOpen) {
+                    showTemporalPopup();
+                } else {
+                    hideTemporalPopup();
+                }
+            };
+
+            timeButton.onmouseenter = () => {
+                popupHover = true;
+                showTemporalPopup();
+            };
+            timeButton.onmouseleave = () => {
+                popupHover = false;
+                window.setTimeout(() => {
+                    if (!popupOpen && !popupHover && !temporalPopup.matches(':hover')) {
+                        hideTemporalPopup();
+                    }
+                }, 200);
+            };
+            temporalPopup.onmouseenter = () => {
+                popupHover = true;
+            };
+            temporalPopup.onmouseleave = () => {
+                popupHover = false;
+                if (!popupOpen) {
+                    window.setTimeout(hideTemporalPopup, 200);
+                }
+            };
+
+            const closeTemporalOnOutsideClick = (e: MouseEvent) => {
+                const target = e.target as Node;
+                if (temporalContainer.contains(target) || temporalPopup.contains(target)) {
+                    return;
+                }
+                popupOpen = false;
+                hideTemporalPopup();
+            };
+            document.addEventListener('click', closeTemporalOnOutsideClick);
+
+            temporalContainer.appendChild(timeButton);
+            cleanupFuncs.push(() => removeFromPortal(temporalPopup));
+            cleanupFuncs.push(() =>
+                document.removeEventListener('click', closeTemporalOnOutsideClick)
+            );
+        } else {
+            temporalContainer.style.display = 'none';
+        }
+        //////////////////////////
         onLoad({});
         //////////////////////////
         return () => {
@@ -208,6 +465,7 @@ export const Panel_BottomMiddle: FC<{
                 id={selectionModeContainerId}
                 style={{ display: 'inline-block', verticalAlign: 'top' }}
             ></div>
+            <div id={temporalContainerId} style={{ display: 'none', verticalAlign: 'top' }}></div>
         </div>
     );
 };

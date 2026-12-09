@@ -364,6 +364,7 @@ class _VariablesOnlyDataset:
             RuntimeDatasetState,
         )
         self.state = RuntimeDatasetState(id=dataset_id, part_states={})
+        self.temporal = None
         self._parts = parts
 
     def list_variables(self):
@@ -479,7 +480,13 @@ def test_scene_details_json_carries_every_record_key_and_no_null():
         "diffuseRgb": [0.1, 0.2, 0.3],
         "colorVariable": None,
     }
-    assert _null_paths(payload) == ["scene.datasetStates.1.partStates.12.colorVariable"]
+    assert _null_paths(payload) == [
+        "scene.datasetStates.1.partStates.12.colorVariable",
+        "scene.datasetStates.1.timeStepCount",
+        "scene.datasetStates.1.timeStepIndex",
+        "scene.datasetStates.2.timeStepCount",
+        "scene.datasetStates.2.timeStepIndex",
+    ]
     assert payload["scene"]["variableStates"] == {
         "POINT::pressure::1": {
             "id": "POINT::pressure::1",

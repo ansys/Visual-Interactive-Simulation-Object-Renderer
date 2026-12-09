@@ -191,6 +191,10 @@ export class SceneTriggerSends {
         await this.#sendWidgetTriggerAsync('set_edges_visible', { visible });
     }
 
+    async sendSetTimeStepAsync(datasetId: number, step: number): Promise<void> {
+        await this.#sendWidgetTriggerAsync('set_time_step', { datasetId, step });
+    }
+
     /** The keys are `origin` and `normal`, three floats each, as the server's payload model requires. */
     async sendCrossSectionPlaneAsync(
         origin: readonly number[],

@@ -610,11 +610,68 @@ class VisorSceneBase(ABC):
             # its effective range and the defaults follow the new data.
             self._rebuild_variable_records_keeping_ranges()
 
+            self._republish_in_place_dataset_pipelines(dataset_id)
+
             # Data only: the frontend is updated in place, never rebuilt.
             with timer.phase("render"):
                 self._renderer.render_without_rebuild()
 
             timer.log()
+
+    def set_time_step(self, dataset_id: int, step: int) -> None:
+        """SceneMutationApi entry point for the ``set_time_step`` trigger."""
+        self.set_time_step_for_dataset(dataset_id, step)
+
+    def set_time_step_for_dataset(self, dataset_id: int, step: int) -> None:
+        """Load a VTKHDF time step in place and refresh variable metadata.
+
+        Same shape as :meth:`update_variables_for_dataset`, but the active
+        colour map range on each part is left unchanged: only field arrays are
+        re-serialized so wasm colours reflect the new step through the legend
+        range already on the mapper.
+        """
+        with self._vtk_lock:
+            timer = PerfTimer("set_time_step_for_dataset", logger, dataset=dataset_id, step=step)
+
+            with timer.phase("dataset_registry.set_time_step"):
+                self._dataset_registry.set_time_step(dataset_id, step)
+
+            dataset_node = self._scene_graph.get_descendant_node(dataset_id)
+            with timer.phase("update_descendant_parts"):
+                dataset_node.refresh_descendant_variable_metadata(include_self=True)
+
+            self._sync_variable_records_from_registry_without_reconcile()
+            self._republish_in_place_dataset_pipelines(dataset_id)
+
+            with timer.phase("push_to_client"):
+                self._push_client_after_in_place_data_change()
+
+            timer.log()
+
+    def _republish_in_place_dataset_pipelines(self, dataset_id: int) -> None:
+        """After in-place VTK edits, re-serialize each part pipeline (CLIENT local renderer only)."""
+        dataset = self._dataset_registry.datasets.get(dataset_id)
+        if dataset is None:
+            return
+        republish = getattr(self._renderer, "republish_part_pipeline_data", None)
+        if not callable(republish):
+            return
+        for part_id in dataset.part_index.part_ids:
+            republish(part_id)
+
+    def _push_client_after_in_place_data_change(self) -> None:
+        """Notify the client after in-place VTK field or time-step edits.
+
+        Trigger handlers run on trame's thread.  On CLIENT,
+        :meth:`~ansys.visor.viewer.renderer.local_renderer.VisorLocalRenderer.push_without_rebuild`
+        serializes without ``RenderWindow.Render`` — the same pattern as geometry highlight.
+        SERVER falls back to :meth:`render` (streamed frame).
+        """
+        push_without_rebuild = getattr(self._renderer, "push_without_rebuild", None)
+        if callable(push_without_rebuild):
+            push_without_rebuild()
+            return
+        self._renderer.render()
 
     def _rebuild_variable_records_from_registry(self) -> None:
         """Rebuild the held records from the registry, carrying custom ranges, then reconcile part references;
@@ -626,6 +683,19 @@ class VisorSceneBase(ABC):
         with self._vtk_lock:
             records = VisorVariableRecords.from_registry(self._dataset_registry, self._variable_records).variables
             self._replace_variable_records(records)
+
+    def _sync_variable_records_from_registry_without_reconcile(self) -> None:
+        """Refresh held variable records from the registry without reconciling part colour maps.
+
+        Used after VTKHDF time-step loads so mapper scalar ranges stay fixed while
+        array metadata on the server catches up.
+        """
+        with self._vtk_lock:
+            records = VisorVariableRecords.from_registry(
+                self._dataset_registry, self._variable_records
+            ).variables
+            self._variable_records.variables = records
+            logger.debug("variable records synced from registry: %d records", len(records))
 
     def _rebuild_variable_records_keeping_ranges(self) -> None:
         """Rebuild the held records from the registry, every existing slot keeping its effective range, then

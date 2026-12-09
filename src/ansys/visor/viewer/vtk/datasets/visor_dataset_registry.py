@@ -49,7 +49,18 @@ class VisorDatasetRegistry:
         Note:
             The structure is flat to mirror the current JSON schema used by the frontend.
         """
-        return {id:dataset.state for id, dataset in self.datasets.items()}
+        result: Dict[int, RuntimeDatasetState] = {}
+        for dataset_id, dataset in self.datasets.items():
+            state = dataset.state.model_copy(deep=True)
+            if dataset.temporal is not None:
+                state = state.model_copy(
+                    update={
+                        "time_step_count": dataset.temporal.number_of_steps,
+                        "time_step_index": dataset.temporal.current_step,
+                    }
+                )
+            result[dataset_id] = state
+        return result
 
     @property
     def count(self) -> int:
@@ -358,6 +369,15 @@ class VisorDatasetRegistry:
             logger.error(msg)
             raise ValueError(msg)
         return dataset.list_variables()
+
+    def set_time_step(self, dataset_id: int, step: int) -> None:
+        """Apply VTKHDF time step *step* to an existing dataset."""
+        dataset = self.datasets.get(dataset_id)
+        if dataset is None:
+            msg = f"Dataset with id {dataset_id} not found."
+            logger.error(msg)
+            raise ValueError(msg)
+        dataset.set_time_step(step)
 
     def update_variables(self, dataset_id: int, variables: List[VisorVariableUpdate]) -> None:
         """
