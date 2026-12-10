@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, Mapping
 
+import numpy as np
 from vtkmodules.vtkRenderingCore import vtkActor, vtkRenderer
 
 from ansys.visor.viewer.vtk.picking.part_cell_hit import PartCellHit
@@ -36,6 +37,11 @@ class ReferencePicker:
         self._renderer = renderer
         self._part_actors = part_actors
 
+    @property
+    def renderer(self) -> vtkRenderer:
+        """The renderer it picks in."""
+        return self._renderer
+
     def pick_part(self, request: PickRequest) -> int | None:
         """The node id of pick_cell's hit; None on a miss."""
         hit = self.pick_cell(request)
@@ -43,12 +49,12 @@ class ReferencePicker:
 
     def pick_cell(self, request: PickRequest) -> PartCellHit | None:
         """The exact-pixel hit, else the miss-disc hit; None when both miss."""
-        parts = self._visible_parts()
+        parts = self.visible_parts()
         if not parts:
             return None
         return self._disc_hit(parts, request)
 
-    def _visible_parts(self) -> dict[vtkActor, int]:
+    def visible_parts(self) -> dict[vtkActor, int]:
         """The part actors drawn now: visible and not fully transparent."""
         return {
             actor: node_id
@@ -56,15 +62,28 @@ class ReferencePicker:
             if actor.GetVisibility() and actor.GetProperty().GetOpacity() > 0.0
         }
 
+    def rings(self, request: PickRequest) -> list[list[tuple[int, int]]]:
+        """The exact pixel, then the disc rings nearest first, clipped to the window."""
+        width, height = self._renderer.GetRenderWindow().GetSize()
+        return [[(request.x, request.y)], *request.disc_rings(width, height)]
+
+    def prefiltered_target(
+        self, node_id: int, actor: vtkActor, request: PickRequest, world_to_display: np.ndarray
+    ) -> PickTarget | None:
+        """A candidate target of the part's cells whose projected bounds meet the disc square; None if none do."""
+        whole = PickTarget.whole_part(node_id, actor)
+        cell_ids = candidate_cells(whole.dataset, world_to_display, request.disc_square(whole.line_margin_px()))
+        return PickTarget.candidates(node_id, actor, cell_ids) if cell_ids.size else None
+
     def _disc_hit(self, parts: Mapping[vtkActor, int], request: PickRequest) -> PartCellHit | None:
         """The exact-pixel hit, else the first-ring nearest hit over the disc, cast on prefiltered candidate cells only."""
-        width, height = self._renderer.GetRenderWindow().GetSize()
-        rings = [[(request.x, request.y)], *request.disc_rings(width, height)]
+        rings = self.rings(request)
         world_to_display = world_to_display_matrix(self._renderer)
-        targets = []
-        for actor, node_id in parts.items():
-            whole = PickTarget.whole_part(node_id, actor)
-            cell_ids = candidate_cells(whole.dataset, world_to_display, request.disc_square(whole.line_margin_px()))
-            if cell_ids.size:
-                targets.append(PickTarget.candidates(node_id, actor, cell_ids))
+        targets = [
+            target
+            for target in (
+                self.prefiltered_target(node_id, actor, request, world_to_display) for actor, node_id in parts.items()
+            )
+            if target is not None
+        ]
         return CandidateRayCaster(targets).first_hit(self._renderer, rings)

@@ -465,6 +465,13 @@ def test_pick_part_in_view_skips_an_unseen_part(renderer, hide):
     assert renderer.pick_part_in_view(view, 300, 200) is None
 
 
+def test_view_window_holds_no_native_graphics_window(renderer):
+    """The in-view pick window is the context-free generic window, not the platform's native one."""
+    view = PickView(camera_state=_VIEW_CAMERA, width=600, height=400)
+
+    assert renderer._view_window(view).GetClassName() == "vtkGenericOpenGLRenderWindow"
+
+
 @pytest.mark.parametrize(
     ("x", "expected"),
     [(240, PART_NODE_ID), (241, None)],

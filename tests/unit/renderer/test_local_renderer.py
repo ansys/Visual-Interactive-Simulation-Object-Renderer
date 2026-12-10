@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from vtkmodules.vtkCommonCore import vtkFloatArray
+from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkRenderingCore import vtkCamera, vtkRenderWindowInteractor
 
@@ -403,6 +404,52 @@ class TestNodeLifecycle:
         renderer._vtk_renderer.RemoveActor.assert_any_call(mock_pipe_1.actor)
         renderer._vtk_renderer.RemoveActor.assert_any_call(mock_pipe_2.actor)
         assert renderer._vtk_renderer.RemoveActor.call_count == 2
+
+    # ------------------------------------------------------------------
+    # pick locators
+    # ------------------------------------------------------------------
+
+    def test_register_node_queues_a_pick_locator(self, renderer):
+        """A newly registered part waits for its pick locator."""
+        node = MagicMock()
+        node.id = 4
+
+        with patch(
+            "ansys.visor.viewer.renderer.pipeline_renderer.VtkNodePipeline.from_dataset",
+            return_value=MagicMock(name="pipeline"),
+        ):
+            renderer.register_node(node, MagicMock())
+
+        assert renderer.has_pending_locators is True
+
+    def test_deregister_node_drops_the_queued_pick_locator(self, renderer):
+        """A deregistered part no longer waits for a pick locator."""
+        node = MagicMock()
+        node.id = 4
+
+        with patch(
+            "ansys.visor.viewer.renderer.pipeline_renderer.VtkNodePipeline.from_dataset",
+            return_value=MagicMock(name="pipeline"),
+        ):
+            renderer.register_node(node, MagicMock())
+        renderer.deregister_node(4)
+
+        assert renderer.has_pending_locators is False
+
+    def test_build_next_locator_builds_a_registered_part(self, renderer):
+        """A registered real part gets a fresh locator after one build step, and none remains queued."""
+        renderer._cross_section_widget.plane = vtkPlane()
+        node = MagicMock()
+        node.id = 8
+        source = vtkSphereSource()
+        source.Update()
+        renderer.register_node(node, source.GetOutput())
+
+        assert renderer.build_next_locator() is True
+        assert renderer.has_pending_locators is False
+        assert renderer.build_next_locator() is False
+        mapper_input = renderer._pipelines[8].mapper.GetInputDataObject(0, 0)
+        assert renderer._locators.locator_for(8, mapper_input) is not None
 
 
 # ===========================================================================
