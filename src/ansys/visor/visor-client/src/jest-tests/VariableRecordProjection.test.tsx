@@ -53,6 +53,7 @@ class ResizeObserverStub {
 const PART_A_ID = 1;
 const PART_B_ID = 2;
 const PRESSURE_ID = 'POINT::pressure::1';
+const PRESSURE3_ID = 'POINT::pressure::3';
 const TEMPERATURE_ID = 'POINT::temperature::1';
 const VELOCITY_ID = 'POINT::velocity::2';
 
@@ -84,6 +85,30 @@ function temperatureRecord(): Record<string, unknown> {
         defaultRanges: [[-20, 100]],
         magnitudeRange: [-20, 100],
         ranges: [[-20, 100]],
+    };
+}
+
+/** A complete wire record for three-component `pressure`, listing part A. */
+function pressure3Record(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        id: PRESSURE3_ID,
+        arrayName: 'pressure',
+        type: 'POINT',
+        numComponents: 3,
+        partIds: [PART_A_ID],
+        defaultMagnitudeRange: [0, 10],
+        defaultRanges: [
+            [-1, 1],
+            [-2, 2],
+            [-3, 3],
+        ],
+        magnitudeRange: [2, 8],
+        ranges: [
+            [-1, 1],
+            [-2, 2],
+            [-3, 3],
+        ],
+        ...overrides,
     };
 }
 
@@ -540,7 +565,7 @@ function deliveryColouringPartA(record: Record<string, unknown>) {
                     partStates: {
                         '1': {
                             id: '1',
-                            colorVariable: { variableId: PRESSURE_ID, variableComponent: -1 },
+                            colorVariable: { variableId: PRESSURE_ID, variableComponent: 0 },
                         },
                     },
                 },
@@ -554,7 +579,7 @@ describe('the legend follows a delivery with no selection change', () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
             PRESSURE_ID,
-            -1
+            0
         );
         expect(legendRow(container, 'Min').input.value).toBe('2');
         expect(legendRow(container, 'Max').input.value).toBe('8');
@@ -564,7 +589,10 @@ describe('the legend follows a delivery with no selection change', () => {
                 {
                     scene: {
                         variableStates: {
-                            [PRESSURE_ID]: pressureRecord({ magnitudeRange: [3, 7] }),
+                            [PRESSURE_ID]: pressureRecord({
+                                magnitudeRange: [3, 7],
+                                ranges: [[3, 7]],
+                            }),
                         },
                     },
                 },
@@ -580,7 +608,7 @@ describe('the legend follows a delivery with no selection change', () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
             PRESSURE_ID,
-            -1
+            0
         );
 
         await act(async () => {
@@ -588,7 +616,10 @@ describe('the legend follows a delivery with no selection change', () => {
                 {
                     scene: {
                         variableStates: {
-                            [PRESSURE_ID]: pressureRecord({ defaultMagnitudeRange: [-1, 12] }),
+                            [PRESSURE_ID]: pressureRecord({
+                                defaultMagnitudeRange: [-1, 12],
+                                defaultRanges: [[-1, 12]],
+                            }),
                         },
                     },
                 },
@@ -608,12 +639,17 @@ describe('an in-place records apply', () => {
     /** The server's records payload holding one pressure record with a new default range. */
     function recordsWithNewDefault(): VisorVariableState[] {
         return VisorVariableState.listFromRecordsJson(
-            JSON.stringify({ [PRESSURE_ID]: pressureRecord({ defaultMagnitudeRange: [-1, 12] }) })
+            JSON.stringify({
+                [PRESSURE_ID]: pressureRecord({
+                    defaultMagnitudeRange: [-1, 12],
+                    defaultRanges: [[-1, 12]],
+                }),
+            })
         );
     }
 
     test('the held record takes the applied default range', async () => {
-        const { frontend } = await mountOnDeliveredRecord(pressureRecord(), PRESSURE_ID, -1);
+        const { frontend } = await mountOnDeliveredRecord(pressureRecord(), PRESSURE_ID, 0);
 
         await act(async () => {
             await frontend.applyVariableRecordsAsync(recordsWithNewDefault());
@@ -628,7 +664,7 @@ describe('an in-place records apply', () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
             PRESSURE_ID,
-            -1
+            0
         );
 
         await act(async () => {
@@ -646,8 +682,8 @@ describe('an in-place records apply', () => {
 describe('the range trigger is sent for an edit and never for a delivery', () => {
     test('an apply click on the magnitude sends one set_variable_range with component -1', async () => {
         const { container, triggerSender } = await mountOnDeliveredRecord(
-            pressureRecord(),
-            PRESSURE_ID,
+            pressure3Record(),
+            PRESSURE3_ID,
             -1
         );
         triggerSender.mockClear();
@@ -657,7 +693,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
         expect(triggerSender.mock.calls).toEqual([
             [
                 'set_variable_range',
-                { variableId: 'POINT::pressure::1', component: -1, min: 3, max: 7 },
+                { variableId: PRESSURE3_ID, component: -1, min: 3, max: 7 },
             ],
         ]);
     });
@@ -697,7 +733,9 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
 
         // Magnitude moves to [3, 7]; component 0 stays at [2, 8].
         await frontend.setAppStateAsync(
-            deliveryColouringPartA(pressureRecord({ magnitudeRange: [3, 7] })),
+            deliveryColouringPartA(
+                pressureRecord({ magnitudeRange: [3, 7], ranges: [[3, 7]] })
+            ),
             false
         );
 
@@ -709,7 +747,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
     test('a delivered range differing from the last edit reaches a part already coloured by that slot', async () => {
         const { frontend, renderer, triggerSender } = makeFrontend();
         await frontend.setAppStateAsync(deliveryColouringPartA(pressureRecord()), false);
-        await frontend.setVariableRangeAsync(PRESSURE_ID, -1, 3, 7);
+        await frontend.setVariableRangeAsync(PRESSURE_ID, 0, 3, 7);
         renderer.setScalarRangeAsync.mockClear();
         renderer.sendPartColorVariableAsync.mockClear();
         triggerSender.mockClear();
@@ -779,7 +817,7 @@ describe('re-selection carries the node component only where it names an option'
                         variableId: 'POINT::pressure::1',
                         variableType: 'POINT',
                         variableName: 'pressure',
-                        component: -1,
+                        component: 0,
                         min: 2,
                         max: 8,
                     },

@@ -16,7 +16,7 @@ import { deliveredPart, deliveredScene } from './deliveredSceneFixture.ts';
 
 const PART_A_ID = 1;
 const PRESSURE_ID = 'POINT::pressure::1';
-const TENSOR5_ID = 'POINT::tensor5::5';
+const GHOST_VAR_ID = 'POINT::ghost::1';
 
 /** A complete wire record for `pressure`, listing part A. */
 function pressureRecord(): Record<string, unknown> {
@@ -33,32 +33,6 @@ function pressureRecord(): Record<string, unknown> {
     };
 }
 
-/** A complete wire record of a width the client has no labels for, so it is not held. */
-function tensor5Record(): Record<string, unknown> {
-    return {
-        id: TENSOR5_ID,
-        arrayName: 'tensor5',
-        type: 'POINT',
-        numComponents: 5,
-        partIds: [PART_A_ID],
-        defaultMagnitudeRange: [0, 1],
-        defaultRanges: [
-            [0, 1],
-            [0, 1],
-            [0, 1],
-            [0, 1],
-            [0, 1],
-        ],
-        magnitudeRange: [0, 1],
-        ranges: [
-            [0, 1],
-            [0, 1],
-            [0, 1],
-            [0, 1],
-            [0, 1],
-        ],
-    };
-}
 
 function makeSceneGraphNode() {
     return {
@@ -143,17 +117,17 @@ function delivery(variableStates: Record<string, unknown>, partA: Record<string,
 }
 
 /** A delivery referencing the variable the client does not hold. */
-function deliveryReferencingTensor5() {
+function deliveryReferencingMissingVariable() {
     return delivery(
-        { [TENSOR5_ID]: tensor5Record() },
+        { [PRESSURE_ID]: pressureRecord() },
         deliveredPart(PART_A_ID, {
-            colorVariable: { variableId: TENSOR5_ID, variableComponent: -1 },
+            colorVariable: { variableId: GHOST_VAR_ID, variableComponent: 0 },
         })
     );
 }
 
-const TENSOR5_NOT_HELD_WARNING =
-    "Part 1 references variable 'POINT::tensor5::5', which is not held; the part is not coloured by it";
+const GHOST_NOT_HELD_WARNING =
+    "Part 1 references variable 'POINT::ghost::1', which is not held; the part is not coloured by it";
 
 describe('the client applies delivered state as given', () => {
     test('a delivered record with visible false, opacity 0.25 and selected false applies as given on a fresh node', () => {
@@ -203,10 +177,10 @@ describe('the client applies delivered state as given', () => {
         const { frontend, renderer } = makeFrontend(deliveredScene(deliveredPart(PART_A_ID)));
         const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
         try {
-            await frontend.setAppStateAsync(deliveryReferencingTensor5(), false);
+            await frontend.setAppStateAsync(deliveryReferencingMissingVariable(), false);
 
             const nodeWarnings = warn.mock.calls.filter(
-                ([message]) => message === TENSOR5_NOT_HELD_WARNING
+                ([message]) => message === GHOST_NOT_HELD_WARNING
             );
             expect(nodeWarnings).toHaveLength(1);
             expect(renderer.sendPartColorVariableAsync).not.toHaveBeenCalled();
@@ -220,10 +194,10 @@ describe('the client applies delivered state as given', () => {
         const { frontend, partA } = makeFrontend(deliveredScene(deliveredPart(PART_A_ID)));
         const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
         try {
-            await frontend.setAppStateAsync(deliveryReferencingTensor5(), false);
+            await frontend.setAppStateAsync(deliveryReferencingMissingVariable(), false);
 
-            expect(partA.variableId).toBe('POINT::tensor5::5');
-            expect(partA.variableComponent).toBe(-1);
+            expect(partA.variableId).toBe('POINT::ghost::1');
+            expect(partA.variableComponent).toBe(0);
         } finally {
             warn.mockRestore();
         }
@@ -264,7 +238,7 @@ function deliveryDifferingInEveryField() {
             opacity: 0.25,
             selected: true,
             diffuseRgb: [0.25, 0.5, 0.75],
-            colorVariable: { variableId: PRESSURE_ID, variableComponent: -1 },
+            colorVariable: { variableId: PRESSURE_ID, variableComponent: 0 },
         })
     );
 }
@@ -295,7 +269,7 @@ describe('delivered state is applied without sending', () => {
                     variableId: 'POINT::pressure::1',
                     variableType: 'POINT',
                     variableName: 'pressure',
-                    component: -1,
+                    component: 0,
                     min: 2,
                     max: 8,
                 },
