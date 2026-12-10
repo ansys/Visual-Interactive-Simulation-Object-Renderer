@@ -154,6 +154,12 @@ Each entry in the update list uses this structure:
 Over the HTTP API, ``data`` is not part of the JSON. It travels as a separate
 binary part, as described in the next section.
 
+.. note::
+
+    After an update, each variable's default range is recomputed from the new
+    data. A variable range that you have not customized follows the new
+    default range. A custom range that you have set is kept.
+
 
 HTTP request format
 -------------------

@@ -178,18 +178,6 @@ class _VariableAccumulator:
             ]
         return self._record_at(custom_magnitude, custom_ranges)
 
-    def to_record_keeping_ranges(self, previous_record: VisorVariableRecord | None) -> VisorVariableRecord:
-        """Build the record, each slot keeping ``previous_record``'s effective range; a new id starts at default."""
-        default_magnitude, default_ranges = self._default_slots()
-        old = previous_record
-        if old is None:
-            return self._record_at(default_magnitude, list(default_ranges))
-        custom_ranges = [
-            tuple(old.ranges[k]) if k < len(old.ranges) else default_ranges[k]
-            for k in range(self.num_components)
-        ]
-        return self._record_at(tuple(old.magnitude_range), custom_ranges)
-
     def _default_slots(self) -> Tuple[Range, List[Range]]:
         """Return the widened default magnitude and component ranges, an empty slot as ``(0.0, 0.0)``."""
         default_magnitude = self.magnitude or (0.0, 0.0)
@@ -240,27 +228,6 @@ class VisorVariableRecords(BaseModel):
         for accumulator in cls._accumulate(registry).values():
             variable_id = accumulator.variable_id
             variables[variable_id] = accumulator.to_record(previous.variables.get(variable_id))
-        return cls(variables=variables)
-
-    @classmethod
-    def from_registry_keeping_ranges(
-            cls,
-            registry: "VisorDatasetRegistry",
-            previous: "VisorVariableRecords",
-    ) -> "VisorVariableRecords":
-        """Build a new holder from the registry; an existing id keeps its effective ranges, a new id starts at default.
-
-        Participation and default ranges are rebuilt as in :meth:`from_registry`,
-        so the defaults follow the registry's current data.  Every slot of an
-        existing id takes ``previous``'s effective range as its custom range,
-        whether or not it had been edited.
-
-        ``previous`` is never mutated.
-        """
-        variables: Dict[str, VisorVariableRecord] = {}
-        for accumulator in cls._accumulate(registry).values():
-            variable_id = accumulator.variable_id
-            variables[variable_id] = accumulator.to_record_keeping_ranges(previous.variables.get(variable_id))
         return cls(variables=variables)
 
     @staticmethod

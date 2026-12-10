@@ -606,9 +606,9 @@ class VisorSceneBase(ABC):
             with timer.phase("update_descendant_parts"):
                 dataset_node.refresh_descendant_variable_metadata(include_self=True)
 
-            # After the reload and the metadata refresh: every existing slot keeps
-            # its effective range and the defaults follow the new data.
-            self._rebuild_variable_records_keeping_ranges()
+            # After the reload and the metadata refresh: the defaults follow the new
+            # data, an unedited slot follows its default and a custom slot is kept.
+            self._rebuild_variable_records_from_registry()
 
             # Data only: the frontend is updated in place, never rebuilt.
             with timer.phase("render"):
@@ -620,23 +620,11 @@ class VisorSceneBase(ABC):
         """Rebuild the held records from the registry, carrying custom ranges, then reconcile part references;
         under ``_vtk_lock``.
 
-        Used at add, remove and clear.  A slot at its default follows the new
-        default; a custom slot keeps its range.
+        Used at add, remove, clear and variable update.  A slot at its default
+        follows the new default; a custom slot keeps its range.
         """
         with self._vtk_lock:
             records = VisorVariableRecords.from_registry(self._dataset_registry, self._variable_records).variables
-            self._replace_variable_records(records)
-
-    def _rebuild_variable_records_keeping_ranges(self) -> None:
-        """Rebuild the held records from the registry, every existing slot keeping its effective range, then
-        reconcile part references; under ``_vtk_lock``.
-
-        Used at update.  The default ranges are recomputed from the new data.
-        """
-        with self._vtk_lock:
-            records = VisorVariableRecords.from_registry_keeping_ranges(
-                self._dataset_registry, self._variable_records
-            ).variables
             self._replace_variable_records(records)
 
     def _replace_variable_records(self, records: Dict[str, VisorVariableRecord]) -> None:

@@ -3497,7 +3497,7 @@ def test_rebuild_at_update_follows_the_reload_and_the_metadata_refresh(records_s
 
     node = records_scene._scene_graph.get_descendant_node.return_value
     node.refresh_descendant_variable_metadata.side_effect = lambda **_: order.append("refresh")
-    real_build = VisorVariableRecords.from_registry_keeping_ranges
+    real_build = VisorVariableRecords.from_registry
 
     def _build(*args):
         order.append("rebuild")
@@ -3505,7 +3505,7 @@ def test_rebuild_at_update_follows_the_reload_and_the_metadata_refresh(records_s
 
     with (
         patch.object(registry, "update_variables", side_effect=_update_variables),
-        patch.object(VisorVariableRecords, "from_registry_keeping_ranges", side_effect=_build),
+        patch.object(VisorVariableRecords, "from_registry", side_effect=_build),
     ):
         records_scene.update_variables_for_dataset(1, [])
 
@@ -3690,19 +3690,20 @@ def _update_pressure_to_wider(scene, registry):
         scene.update_variables_for_dataset(1, [])
 
 
-# A part coloured at the default, and one coloured at a custom range: both keep
-# their effective component range across an update that widens the data.
-_KEEP_ACROSS_UPDATE_CASES = [
-    pytest.param(None, (10.0, 20.0), id="no_custom"),
+# A part coloured at the default follows the widened default across an update;
+# one coloured at a custom component range keeps it.  Magnitude was never
+# edited in either case, so it follows its default in both.
+_UPDATE_RANGE_CASES = [
+    pytest.param(None, (-5.0, 30.0), id="no_custom"),
     pytest.param((3.25, 6.75), (3.25, 6.75), id="custom"),
 ]
 
 
-@pytest.mark.parametrize("custom_range,expected_range", _KEEP_ACROSS_UPDATE_CASES)
-def test_update_keeps_each_effective_range_and_recomputes_the_default(
+@pytest.mark.parametrize("custom_range,expected_range", _UPDATE_RANGE_CASES)
+def test_update_follows_an_unedited_range_and_keeps_a_custom_one(
         scene, registry, pipeline, custom_range, expected_range
 ):
-    """Store half: the record keeps its effective ranges, and its defaults follow the new data."""
+    """Store half: an unedited slot follows the new default, a custom slot is kept, and the defaults follow."""
     _color_part_by_pressure_component(scene, registry)
     if custom_range is not None:
         scene.set_variable_range(VARIABLE_ID, 0, *custom_range)
@@ -3711,19 +3712,38 @@ def test_update_keeps_each_effective_range_and_recomputes_the_default(
 
     record = scene._variable_records.variables[VARIABLE_ID]
     assert record.ranges == [expected_range]
-    assert record.magnitude_range == (0.0, 49.0)
+    assert record.magnitude_range == (0.0, 60.0)
     assert record.default_ranges == [(-5.0, 30.0)]
     assert record.default_magnitude_range == (0.0, 60.0)
 
 
-@pytest.mark.parametrize("custom_range,expected_range", _KEEP_ACROSS_UPDATE_CASES)
-def test_update_leaves_the_colored_part_mapper_at_the_effective_range(
-        scene, registry, pipeline, custom_range, expected_range
-):
-    """Apply half: the mapper stays at the effective range and is not re-serialized; the default still follows."""
+def test_update_reapplies_the_new_default_to_a_part_at_default(scene, registry, pipeline):
+    """Apply half: a part coloured at the default follows the widened default, re-serialized under the lock.
+
+    Nothing is pushed by the rebuild itself; the update's data-only render carries it.
+    """
     _color_part_by_pressure_component(scene, registry)
-    if custom_range is not None:
-        scene.set_variable_range(VARIABLE_ID, 0, *custom_range)
+    scene._vtk_lock = _LockSpy()
+    serialized = _record_mapper_serializations(
+        scene, pipeline.mapper, lambda: tuple(pipeline.mapper.GetScalarRange())
+    )
+    scene._push_runtime_state = MagicMock(name="push_runtime_state")
+
+    _update_pressure_to_wider(scene, registry)
+
+    assert pipeline.mapper.GetScalarRange() == pytest.approx((-5.0, 30.0))
+    assert len(serialized) == 1
+    object_id, depth, served_range = serialized[0]
+    assert object_id == 8150003
+    assert depth >= 1
+    assert served_range == pytest.approx((-5.0, 30.0))
+    scene._push_runtime_state.assert_not_called()
+
+
+def test_update_leaves_a_custom_range_part_mapper_alone(scene, registry, pipeline):
+    """Apply half: a part at a custom range keeps it and its mapper is not re-serialized."""
+    _color_part_by_pressure_component(scene, registry)
+    scene.set_variable_range(VARIABLE_ID, 0, 3.25, 6.75)
     scene._vtk_lock = _LockSpy()
     serialized = _record_mapper_serializations(
         scene, pipeline.mapper, lambda: tuple(pipeline.mapper.GetScalarRange())
@@ -3731,9 +3751,8 @@ def test_update_leaves_the_colored_part_mapper_at_the_effective_range(
 
     _update_pressure_to_wider(scene, registry)
 
-    assert pipeline.mapper.GetScalarRange() == pytest.approx(expected_range)
+    assert pipeline.mapper.GetScalarRange() == pytest.approx((3.25, 6.75))
     assert serialized == []
-    assert scene._variable_records.variables[VARIABLE_ID].default_ranges == [(-5.0, 30.0)]
 
 
 def test_update_pushes_to_the_client_as_data_only(scene, registry, pipeline):
