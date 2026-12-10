@@ -279,7 +279,9 @@ function componentOptionsMatch(
 ): boolean {
     return (
         left.length === right.length &&
-        left.every((option, index) => option.id === right[index].id && option.name === right[index].name)
+        left.every(
+            (option, index) => option.id === right[index].id && option.name === right[index].name
+        )
     );
 }
 
@@ -302,7 +304,7 @@ function buildComponentOptions(
 
     for (let i = 0; i < numComponents; i++) {
         const fromData = componentLabelsFromData?.[i]?.trim();
-        const name = fromData ? fromData : fallback[i] ?? `${i}`;
+        const name = fromData ? fromData : (fallback[i] ?? `${i}`);
         options.push({ id: i, name });
     }
 
