@@ -691,10 +691,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
         await applyRange(container, '3', '7');
 
         expect(triggerSender.mock.calls).toEqual([
-            [
-                'set_variable_range',
-                { variableId: PRESSURE3_ID, component: -1, min: 3, max: 7 },
-            ],
+            ['set_variable_range', { variableId: PRESSURE3_ID, component: -1, min: 3, max: 7 }],
         ]);
     });
 
@@ -733,9 +730,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
 
         // Magnitude moves to [3, 7]; component 0 stays at [2, 8].
         await frontend.setAppStateAsync(
-            deliveryColouringPartA(
-                pressureRecord({ magnitudeRange: [3, 7], ranges: [[3, 7]] })
-            ),
+            deliveryColouringPartA(pressureRecord({ magnitudeRange: [3, 7], ranges: [[3, 7]] })),
             false
         );
 
