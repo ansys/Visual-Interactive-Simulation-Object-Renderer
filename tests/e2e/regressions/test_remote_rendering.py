@@ -715,12 +715,8 @@ class TestLiveApiChanges:
 
         _assert_no_page_errors(page_errors)
 
+    # #238 is fixed (PR #239), so this is a plain regression guard: Issue238EmptyScene fails the test
     @pytest.mark.parametrize("mode", ["server", "client"], ids=["server", "client"])
-    @pytest.mark.xfail(
-        strict=True,
-        raises=Issue238EmptyScene,
-        reason="#238: start after add_dataset may render an empty viewer",
-    )
     def test_start_after_add_dataset_renders_scene(self, mode, visor_factory, page: Page, page_errors, tmp_path):
         """Compare the #238 subject with normal sphere and empty-scene references."""
         visor, url = visor_factory(
