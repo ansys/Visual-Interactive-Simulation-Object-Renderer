@@ -12,6 +12,7 @@ constructor, so importing this module never imports ParaView.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ansys.visor.viewer.core.errors import PvserverConnectionError, VisorAddDatasetError
@@ -40,6 +41,16 @@ PVSERVER_CONNECT_TIMEOUT_S: int = 10
 REMOTE_RENDER_THRESHOLD_MB: float = 0.0
 """Geometry size above which the view renders on pvserver; 0 renders every frame there."""
 
+SELECTED_DEPTH_BIAS: float = 1e-4
+"""Clip-space depth by which a representation drawn over coincident surfaces is pulled towards the camera.
+
+Large enough that the representation wins the depth test against the same
+faces drawn by another representation, small enough that it does not show
+through a surface in front of it.
+"""
+
+_POSITION_VC_TAG = "//VTK::PositionVC::Impl"
+
 
 class ParaviewSession(Protocol):
     """The paraview.simple operations Visor uses, behind one seam so the renderer is testable without ParaView."""
@@ -62,6 +73,9 @@ class ParaviewSession(Protocol):
 
     def set_extracted_blocks(self, extract: PvSource, selectors: list[str]) -> None:
         """Make the blocks at selectors the ones extract keeps."""
+
+    def draw_over_coincident_surfaces(self, rep: PvRepresentation) -> None:
+        """Pull rep's depth towards the camera by SELECTED_DEPTH_BIAS, to draw it over faces another rep draws."""
 
     def point_count(self, source: PvSource) -> int:
         """Number of points pvserver reports for source."""
@@ -194,6 +208,35 @@ class PvSimpleSession:
     def set_extracted_blocks(self, extract: PvSource, selectors: list[str]) -> None:
         """Make the blocks at selectors the ones extract keeps."""
         extract.Selectors = list(selectors)
+
+    def draw_over_coincident_surfaces(self, rep: PvRepresentation) -> None:
+        """Pull rep's depth towards the camera by SELECTED_DEPTH_BIAS through a vertex shader replacement.
+
+        Only rep's shader changes, so the representation drawing the same
+        faces is not rebuilt; a global coincident-topology offset would move
+        both by the same amount.
+        """
+        rep.ShaderReplacements = self.depth_bias_replacements()
+        rep.UseShaderReplacements = 1
+
+    @staticmethod
+    def depth_bias_replacements() -> str:
+        """The ShaderReplacements JSON that subtracts SELECTED_DEPTH_BIAS from the clip-space depth of every vertex.
+
+        The replacement runs before VTK's own and keeps the tag it replaces,
+        so VTK still expands the tag to the vertex's clip-space position.
+        """
+        return json.dumps(
+            [
+                {
+                    "type": "vertex",
+                    "original": _POSITION_VC_TAG,
+                    "replacement": f"{_POSITION_VC_TAG}\n  gl_Position.z -= {SELECTED_DEPTH_BIAS!r} * gl_Position.w;\n",
+                    "replaceFirst": True,
+                    "replaceAll": False,
+                }
+            ]
+        )
 
     def point_count(self, source: PvSource) -> int:
         """Number of points pvserver reports for source."""
