@@ -24,6 +24,15 @@ your system. You can download the latest version of Python from the official
 in the Ansys Solution Application Framework documentation.
 
 
+Operating system
+****************
+
+VISOR is supported only on Windows and Linux.
+
+On Windows, VISOR is supported natively or in a Docker container. Running VISOR directly in Windows
+Subsystem for Linux (WSL) is not supported.
+
+
 Graphics hardware
 *****************
 
