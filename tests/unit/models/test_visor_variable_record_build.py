@@ -11,10 +11,19 @@ from ansys.visor.viewer.vtk.variables.visor_variables import VisorVariable
 POINT = VisorVtkVariableType.POINT
 
 
-def _var(name, ranges, magnitude, point_type=POINT):
+def _var(name, ranges, magnitude, point_type=POINT, component_labels=None):
+    n = len(ranges)
+    if component_labels is None:
+        component_labels = [""] * n
     return VisorVariable(
-        index=0, type=point_type, name=name, num_components=len(ranges),
-        num_points=4, ranges=list(ranges), magnitude_range=magnitude,
+        index=0,
+        type=point_type,
+        name=name,
+        num_components=n,
+        num_points=4,
+        ranges=list(ranges),
+        magnitude_range=magnitude,
+        component_labels=list(component_labels),
     )
 
 
@@ -106,4 +115,21 @@ def test_an_unedited_custom_range_follows_the_new_default():
 
     assert record.magnitude_range == (-5.0, 10.0)
     assert record.ranges == [(-5.0, 10.0)]
+
+
+def test_component_labels_follow_the_first_part_and_fill_empty_slots():
+    """Labels from the first participating part are kept; later parts fill only empty slots."""
+    registry = _FakeRegistry(
+        _FakeDataset({
+            1: [_var("stress", [(0.0, 1.0)] * 6, (0.0, 2.0), component_labels=["XX", "", "ZZ", "XY", "YZ", "XZ"])],
+        }),
+        _FakeDataset({
+            2: [_var("stress", [(0.0, 1.0)] * 6, (0.0, 2.0), component_labels=["", "YY", "", "", "", ""])],
+        }),
+    )
+
+    record = VisorVariableRecords.from_registry(registry, VisorVariableRecords()).variables["POINT::stress::6"]
+
+    assert record.part_ids == [1, 2]
+    assert record.component_labels == ["XX", "YY", "ZZ", "XY", "YZ", "XZ"]
 

@@ -55,6 +55,7 @@ def test_record_type_dumps_as_its_wire_value():
         "defaultRanges": [(-1.0, 7.0)],
         "magnitudeRange": (0.5, 6.5),
         "ranges": [(0.5, 6.5)],
+        "componentLabels": [],
     }
     assert '"type":"CELL"' in record.model_dump_json(by_alias=True)
 
@@ -71,6 +72,7 @@ def test_to_variable_state_projects_identity_and_the_effective_ranges():
         "numComponents": 1,
         "magnitudeRange": (0.5, 6.5),
         "ranges": [(0.5, 6.5)],
+        "componentLabels": [],
     }
 
 

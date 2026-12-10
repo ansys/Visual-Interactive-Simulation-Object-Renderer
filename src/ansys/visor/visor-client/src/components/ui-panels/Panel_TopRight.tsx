@@ -563,10 +563,6 @@ export const Panel_TopRight: FC<{
                         <th>Array Name:</th>
                         <td>${escapeHtml(variableMetadata.name)}</td>
                         </tr>
-                        <tr>
-                        <th>Array Shape:</th>
-                        <td>${escapeHtml(variableMetadata.shape)}</td>
-                        </tr>
                         ${
                             variableMetadata.numComponents > 1
                                 ? `
@@ -878,9 +874,9 @@ export const Panel_TopRight: FC<{
                 );
                 aggregateSelectionInfo.variableOptions.forEach((item) => {
                     const { id, metadata } = item;
-                    const { type, name, fullName, numComponents } = metadata;
+                    const { type, name, numComponents } = metadata;
                     const optionElem = document.createElement('option');
-                    optionElem.text = fullName;
+                    optionElem.text = name;
                     optionElem.value = id.toString();
                     optionElem.dataset.name = name;
                     optionElem.dataset.type = type;

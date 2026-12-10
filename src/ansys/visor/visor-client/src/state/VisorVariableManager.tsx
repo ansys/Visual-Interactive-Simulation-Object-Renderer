@@ -42,7 +42,7 @@ export type VisorVariableInfo = Readonly<{
     /** Human-readable shape name, such as `"Scalar"` or `"Vector3"`. */
     shape: string;
 
-    /** Display name containing the association type, array name, and shape. */
+    /** Display name for variable selectors; the VTK array name. */
     fullName: string;
 
     /** Number of components in the underlying data array. */
@@ -119,10 +119,6 @@ export type VisorVariableManager = Readonly<{
      *
      * @throws Error if any record is missing a field or carries fewer ranges
      * than components.  The held set is then left unchanged.
-     *
-     * @remarks
-     * A record whose component count has no label info is not held; one
-     * warning names its id and component count, and the rest are held.
      */
     setRecords: (records: VisorVariableState[]) => void;
 
@@ -245,58 +241,80 @@ class HeldVariableRecord {
     }
 }
 
+/** Fallback per-component labels when VTK does not name a component. */
+const DEFAULT_PER_COMPONENT_LABELS: Readonly<Record<number, readonly string[]>> = {
+    1: ['Magnitude'],
+    2: ['X', 'Y'],
+    3: ['X', 'Y', 'Z'],
+    4: ['X', 'Y', 'Z', 'W'],
+    /** Symmetric tensor (Voigt) component order when VTK does not name components. */
+    6: ['XX', 'YY', 'ZZ', 'XY', 'YZ', 'XZ'],
+    9: ['XX', 'XY', 'XZ', 'YX', 'YY', 'YZ', 'ZX', 'ZY', 'ZZ'],
+};
+
+const DEFAULT_SHAPES: Readonly<Record<number, string>> = {
+    1: 'Scalar',
+    2: 'Vector2',
+    3: 'Vector3',
+    4: 'Vector4',
+    6: 'SymmetricTensor6',
+    9: 'Tensor9',
+};
+
+function fallbackPerComponentLabels(numComponents: number): string[] {
+    const known = DEFAULT_PER_COMPONENT_LABELS[numComponents];
+    if (known != null) {
+        return [...known];
+    }
+    return Array.from({ length: numComponents }, (_, i) => `${i}`);
+}
+
+function shapeForComponentCount(numComponents: number): string {
+    return DEFAULT_SHAPES[numComponents] ?? `Field${numComponents}`;
+}
+
+function componentOptionsMatch(
+    left: readonly VisorVariableComponentMetadata[],
+    right: readonly VisorVariableComponentMetadata[]
+): boolean {
+    return (
+        left.length === right.length &&
+        left.every((option, index) => option.id === right[index].id && option.name === right[index].name)
+    );
+}
+
+/**
+ * Builds UI component options for a variable record.
+ *
+ * Only 3-component vectors expose a magnitude option; all other widths list
+ * array components only. Labels prefer {@link VisorVariableState.componentLabels}.
+ */
+function buildComponentOptions(
+    numComponents: number,
+    componentLabelsFromData: string[] | undefined
+): VisorVariableComponentMetadata[] {
+    const fallback = fallbackPerComponentLabels(numComponents);
+    const options: VisorVariableComponentMetadata[] = [];
+
+    if (numComponents === 3) {
+        options.push({ id: -1, name: 'Magnitude' });
+    }
+
+    for (let i = 0; i < numComponents; i++) {
+        const fromData = componentLabelsFromData?.[i]?.trim();
+        const name = fromData ? fromData : fallback[i] ?? `${i}`;
+        options.push({ id: i, name });
+    }
+
+    return options;
+}
+
 /**
  * Creates a variable manager holding delivered variable records.
  *
  * @returns A new variable manager with no held records.
  */
 export function getVariableManager(): VisorVariableManager {
-    /** Tracks variable IDs and their assigned lookup positions. */
-    const variableIdLookup: Map<string, number> = new Map();
-
-    /** Maps supported component counts to shape and component-label metadata. */
-    const labelInfoMap: Map<
-        number,
-        {
-            /** Human-readable shape name. */
-            shape: string;
-
-            /**
-             * Component labels in display order.
-             *
-             * @remarks
-             * The first label represents magnitude. Remaining labels correspond to
-             * the underlying array components.
-             */
-            componentLabels: string[];
-        }
-    > = new Map();
-
-    labelInfoMap.set(1, {
-        shape: 'Scalar',
-        componentLabels: ['Magnitude'],
-    });
-
-    labelInfoMap.set(2, {
-        shape: 'Vector2',
-        componentLabels: ['Magnitude', 'X', 'Y'],
-    });
-
-    labelInfoMap.set(3, {
-        shape: 'Vector3',
-        componentLabels: ['Magnitude', 'X', 'Y', 'Z'],
-    });
-
-    labelInfoMap.set(4, {
-        shape: 'Vector4',
-        componentLabels: ['Magnitude', 'X', 'Y', 'Z', 'W'],
-    });
-
-    labelInfoMap.set(9, {
-        shape: 'Vector4',
-        componentLabels: ['Magnitude', 'XX', 'XY', 'XZ', 'YX', 'YY', 'YZ', 'ZX', 'ZY', 'ZZ'],
-    });
-
     /** Held records by id, each with the variable object that reads it, in delivery order. */
     let heldRecords: Map<string, { record: HeldVariableRecord; info: VisorVariableInfo }> =
         new Map();
@@ -339,20 +357,19 @@ export function getVariableManager(): VisorVariableManager {
                 new Map();
             for (const state of records) {
                 const record = HeldVariableRecord.fromState(state);
-                if (!labelInfoMap.has(state.numComponents)) {
-                    console.warn(
-                        `Variable record '${state.id}' skipped: no label info for ${state.numComponents} component(s)`
-                    );
-                    continue;
-                }
                 const existing = heldRecords.get(state.id)?.info;
+                const componentOptions = buildComponentOptions(
+                    state.numComponents,
+                    state.componentLabels
+                );
                 const info =
                     existing != null &&
                     existing.name === state.arrayName &&
                     existing.type === state.type &&
-                    existing.numComponents === state.numComponents
+                    existing.numComponents === state.numComponents &&
+                    componentOptionsMatch(existing.componentOptions, componentOptions)
                         ? existing
-                        : createRecordVariableInfo(state);
+                        : createRecordVariableInfo(state, componentOptions);
                 next.set(state.id, { record, info });
             }
             heldRecords = next;
@@ -397,30 +414,23 @@ export function getVariableManager(): VisorVariableManager {
      * Creates the variable object for a held record.  Its ranges are read from,
      * and written to, whichever record is held under its id at the time.
      *
-     * @throws Error if the record has an unsupported component count; callers
-     * skip such records before calling.
      */
-    function createRecordVariableInfo(state: VisorVariableState): VisorVariableInfo {
+    function createRecordVariableInfo(
+        state: VisorVariableState,
+        componentOptions: VisorVariableComponentMetadata[]
+    ): VisorVariableInfo {
         const id = state.id;
         const type = state.type!;
         const name = state.arrayName;
         const numComponents = state.numComponents;
-        const labelInfo = labelInfoMap.get(numComponents);
-        if (labelInfo == null) {
-            const msg = `No label info was found for variable record '${id}'. Do we support label info`;
-            throw new Error(`${msg} for variables with ${numComponents} component(s)?`);
-        }
-
-        const componentOptions: VisorVariableComponentMetadata[] = labelInfo.componentLabels.map(
-            (label, i) => ({ id: i - 1, name: label })
-        );
+        const shape = shapeForComponentCount(numComponents);
 
         return Object.freeze({
             id,
             type,
             name,
-            shape: labelInfo.shape,
-            fullName: `${type} - ${name} (${labelInfo.shape})`,
+            shape,
+            fullName: name,
             numComponents,
             componentOptions,
             getRangeInfo: (component: number | null | undefined) =>

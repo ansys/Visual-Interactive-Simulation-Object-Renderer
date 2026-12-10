@@ -1,6 +1,6 @@
 """Class representing metadata for point and cell variables in a VTK dataset."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 from vtkmodules.vtkCommonCore import vtkDataArray
@@ -30,6 +30,7 @@ class VisorVariable:
         num_points (int): Number of points/cells in the variable array.
         ranges (List[Tuple[float, float]]): List of ranges for each component.
         magnitude_range (Tuple[float, float] | None): Range of magnitudes if applicable
+        component_labels (List[str]): VTK component names for each array component.
     """
     index: int
     type: VisorVtkVariableType
@@ -37,8 +38,8 @@ class VisorVariable:
     num_components: int
     num_points: int
     ranges: List[Tuple[float, float]]
-    ranges: List[Tuple[float, float]]
     magnitude_range: Tuple[float, float] | None = None
+    component_labels: List[str] = field(default_factory=list)
 
     @classmethod
     def from_array(cls, index: int, arr: vtkDataArray, variable_type: VisorVtkVariableType) -> "VisorVariable":
@@ -48,6 +49,10 @@ class VisorVariable:
         num_points = int(arr.GetNumberOfTuples())
         ranges = [tuple(arr.GetRange(i)) for i in range(num_components)]
         magnitude_range = tuple(arr.GetRange(-1)) if hasattr(arr, "GetRange") else None
+        component_labels = [
+            (arr.GetComponentName(i) or "") if hasattr(arr, "GetComponentName") else ""
+            for i in range(num_components)
+        ]
 
         cls._validate_name(name)
 
@@ -59,6 +64,7 @@ class VisorVariable:
             num_points=num_points,
             ranges=ranges,
             magnitude_range=magnitude_range,
+            component_labels=component_labels,
         )
 
     def to_info(self):
@@ -69,7 +75,8 @@ class VisorVariable:
             name=self.name,
             num_components=self.num_components,
             ranges=self.ranges,
-            magnitude_range=self.magnitude_range
+            magnitude_range=self.magnitude_range,
+            component_labels=list(self.component_labels),
         )
 
     def to_dict(self):
@@ -82,6 +89,7 @@ class VisorVariable:
             "num_points": self.num_points,
             "ranges": self.ranges,
             "magnitude_range": self.magnitude_range,
+            "component_labels": self.component_labels,
         }
 
     @staticmethod

@@ -80,11 +80,11 @@ describe('getVariableManager', () => {
             expect(variable.type).toBe('POINT');
             expect(variable.name).toBe('temperature');
             expect(variable.shape).toBe('Scalar');
-            expect(variable.fullName).toBe('POINT - temperature (Scalar)');
+            expect(variable.fullName).toBe('temperature');
             expect(variable.numComponents).toBe(1);
             expect(variable.componentOptions).toEqual([
                 {
-                    id: -1,
+                    id: 0,
                     name: 'Magnitude',
                 },
             ]);
@@ -104,7 +104,6 @@ describe('getVariableManager', () => {
 
             expect(variable.shape).toBe('Vector2');
             expect(variable.componentOptions).toEqual([
-                { id: -1, name: 'Magnitude' },
                 { id: 0, name: 'X' },
                 { id: 1, name: 'Y' },
             ]);
@@ -138,7 +137,6 @@ describe('getVariableManager', () => {
 
             expect(variable.shape).toBe('Vector4');
             expect(variable.componentOptions).toEqual([
-                { id: -1, name: 'Magnitude' },
                 { id: 0, name: 'X' },
                 { id: 1, name: 'Y' },
                 { id: 2, name: 'Z' },
@@ -156,8 +154,8 @@ describe('getVariableManager', () => {
                 ranges,
             });
 
+            expect(variable.shape).toBe('Tensor9');
             expect(variable.componentOptions).toEqual([
-                { id: -1, name: 'Magnitude' },
                 { id: 0, name: 'XX' },
                 { id: 1, name: 'XY' },
                 { id: 2, name: 'XZ' },
@@ -170,65 +168,66 @@ describe('getVariableManager', () => {
             ]);
         });
 
-        test('skips a record with an unsupported component count and warns once', () => {
-            const manager = getVariableManager();
-            const ranges = [
-                [0, 1],
-                [0, 1],
-                [0, 1],
-                [0, 1],
-                [0, 1],
-            ];
-            const warningSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-            try {
-                manager.setRecords([
-                    record({
-                        id: 'POINT::displacement::5',
-                        numComponents: 5,
-                        defaultRanges: ranges,
-                        ranges,
-                    }),
-                    record(),
-                ]);
-                manager.finishAddingDataArrayMetadata();
+        test('creates six-component options from VTK component labels', () => {
+            const ranges = Array.from({ length: 6 }, (_, i) => [-i, i]);
+            const variable = heldVariable({
+                id: 'POINT::stress_sym::6',
+                arrayName: 'stress_sym',
+                numComponents: 6,
+                componentLabels: ['XX', 'YY', 'ZZ', 'XY', 'YZ', 'XZ'],
+                defaultRanges: ranges,
+                ranges,
+            });
 
-                expect(manager.globalVariableCollection.array.map((item) => item.id)).toEqual([
-                    'POINT::displacement::3',
-                ]);
-                expect(warningSpy).toHaveBeenCalledTimes(1);
-                expect(warningSpy.mock.calls[0][0]).toContain("'POINT::displacement::5'");
-                expect(warningSpy.mock.calls[0][0]).toContain('5 component(s)');
-            } finally {
-                warningSpy.mockRestore();
-            }
+            expect(variable.shape).toBe('SymmetricTensor6');
+            expect(variable.componentOptions).toEqual([
+                { id: 0, name: 'XX' },
+                { id: 1, name: 'YY' },
+                { id: 2, name: 'ZZ' },
+                { id: 3, name: 'XY' },
+                { id: 4, name: 'YZ' },
+                { id: 5, name: 'XZ' },
+            ]);
         });
 
-        test('a delivery of only unsupported widths holds an empty set', () => {
-            const manager = getVariableManager();
-            const ranges = [
-                [0, 1],
-                [0, 1],
-                [0, 1],
-                [0, 1],
-                [0, 1],
-            ];
-            const warningSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-            try {
-                manager.setRecords([record()]);
-                manager.setRecords([
-                    record({
-                        id: 'POINT::displacement::5',
-                        numComponents: 5,
-                        defaultRanges: ranges,
-                        ranges,
-                    }),
-                ]);
-                manager.finishAddingDataArrayMetadata();
+        test('creates five-component fallback labels when VTK labels are empty', () => {
+            const ranges = Array.from({ length: 5 }, () => [0, 1]);
+            const variable = heldVariable({
+                id: 'POINT::displacement::5',
+                numComponents: 5,
+                defaultRanges: ranges,
+                ranges,
+            });
 
-                expect(manager.globalVariableCollection.array).toEqual([]);
-            } finally {
-                warningSpy.mockRestore();
-            }
+            expect(variable.shape).toBe('Field5');
+            expect(variable.componentOptions).toEqual([
+                { id: 0, name: '0' },
+                { id: 1, name: '1' },
+                { id: 2, name: '2' },
+                { id: 3, name: '3' },
+                { id: 4, name: '4' },
+            ]);
+        });
+
+        test('creates six-component symmetric-tensor fallback labels without Component prefix', () => {
+            const ranges = Array.from({ length: 6 }, () => [0, 1]);
+            const variable = heldVariable({
+                id: 'POINT::stress_sym::6',
+                arrayName: 'stress_sym',
+                numComponents: 6,
+                defaultRanges: ranges,
+                ranges,
+            });
+
+            expect(variable.shape).toBe('SymmetricTensor6');
+            expect(variable.componentOptions).toEqual([
+                { id: 0, name: 'XX' },
+                { id: 1, name: 'YY' },
+                { id: 2, name: 'ZZ' },
+                { id: 3, name: 'XY' },
+                { id: 4, name: 'YZ' },
+                { id: 5, name: 'XZ' },
+            ]);
         });
 
         test('returns variables in input order', () => {
