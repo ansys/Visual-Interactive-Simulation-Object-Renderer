@@ -397,6 +397,59 @@ def test_update_calls_scene_clear(iface):
     iface.update("input", "metadata")
 
 
+def test_update_rejected_dataset_leaves_scene_uncleared(iface):
+    """A dataset the scene rejects fails update before the scene is cleared or reloaded."""
+    iface._server_manager.running = True
+    iface._scene.check_dataset = MagicMock(side_effect=ValueError("CLIENT mode cannot display"))
+    iface._scene.clear = MagicMock()
+    iface._prepare_and_render_scene = MagicMock()
+    dataset = vtkPolyData()
+
+    with pytest.raises(RuntimeError, match="CLIENT mode cannot display"):
+        iface.update(dataset)
+
+    iface._scene.check_dataset.assert_called_once_with(dataset)
+    iface._scene.clear.assert_not_called()
+    iface._prepare_and_render_scene.assert_not_called()
+
+
+def test_start_rejected_dataset_leaves_scene_uncleared(iface):
+    """A dataset the scene rejects fails start before the scene is cleared or the server is started."""
+    iface._server_manager.running = False
+    iface._scene.check_dataset = MagicMock(side_effect=ValueError("CLIENT mode cannot display"))
+    iface._scene.clear = MagicMock()
+    iface._prepare_and_render_scene = MagicMock()
+    iface._server_manager.start = MagicMock()
+    dataset = vtkPolyData()
+
+    with pytest.raises(ValueError, match="CLIENT mode cannot display"):
+        iface.start(dataset)
+
+    iface._scene.check_dataset.assert_called_once_with(dataset)
+    iface._scene.clear.assert_not_called()
+    iface._prepare_and_render_scene.assert_not_called()
+    iface._server_manager.start.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test__start_async_rejected_dataset_leaves_scene_uncleared(iface):
+    """A dataset the scene rejects fails asynchronous start before the scene is cleared or the server is started."""
+    iface._server_manager.running = False
+    iface._scene.check_dataset = MagicMock(side_effect=ValueError("CLIENT mode cannot display"))
+    iface._scene.clear = MagicMock()
+    iface._prepare_and_render_scene = MagicMock()
+    iface._server_manager.start_async = AsyncMock(return_value="task")
+    dataset = vtkPolyData()
+
+    with pytest.raises(ValueError, match="CLIENT mode cannot display"):
+        await iface._start_async(dataset)
+
+    iface._scene.check_dataset.assert_called_once_with(dataset)
+    iface._scene.clear.assert_not_called()
+    iface._prepare_and_render_scene.assert_not_called()
+    iface._server_manager.start_async.assert_not_awaited()
+
+
 # ================================================================== #
 # load_state
 # ================================================================== #
@@ -601,7 +654,7 @@ def _run_list_variables(iface):
         pytest.param(_run_remove_dataset_with_datasets_left, 1, id="remove_dataset-left"),
         pytest.param(_run_remove_last_dataset, 1, id="remove_dataset-last"),
         pytest.param(_run_clear, 1, id="clear"),
-        pytest.param(_run_update_variables, 1, id="update_variables"),
+        pytest.param(_run_update_variables, 0, id="update_variables"),
         pytest.param(_run_load_state, 1, id="load_state"),
         pytest.param(_run_start, 0, id="start"),
         pytest.param(_run_list_datasets, 0, id="list_datasets"),
@@ -628,6 +681,15 @@ def test_failed_scene_operation_still_notifies(iface):
     assert iface._post_scene_change_hook.call_count == 1
 
 
+def test_update_variables_notifies_a_data_change_once(iface):
+    """update_variables notifies the data-change hook once, so connected clients refresh rather than rebuild."""
+    iface._post_data_change_hook = MagicMock()
+
+    _run_update_variables(iface)
+
+    assert iface._post_data_change_hook.call_count == 1
+
+
 # ================================================================== #
 # LocalApp injection boundary
 # ================================================================== #
@@ -637,6 +699,8 @@ SCENE_MUTATION_API_METHODS = [
     "set_part_opacity",
     "set_part_diffuse_color",
     "set_part_selected",
+    "set_parts_visibility",
+    "set_parts_selected",
     "set_part_color_variable",
     "clear_part_color_variable",
 ]
@@ -706,6 +770,19 @@ def test_the_pre_existing_lambdas_still_delegate_to_the_scene(local_app_call):
     get_scene_details_json()
 
     scene.get_scene_details_json.assert_called_once_with()
+
+
+def test_scene_receives_the_async_runner_call_soon():
+    """The scene schedules its locator builds on the trame server's loop, through the runner's call_soon."""
+    with patch("ansys.visor.viewer.app.visor_vtk.TrameServerManager") as mock_mgr, \
+         patch("ansys.visor.viewer.app.visor_vtk_local.LocalApp"), \
+         patch("ansys.visor.viewer.app.visor_vtk_local.VisorLocalScene") as mock_scene:
+        mock_mgr.return_value.running = True
+        mock_scene.return_value.datasets = {}
+
+        VisorVTK()
+
+    assert mock_scene.call_args.kwargs["schedule"] is mock_mgr.return_value.async_runner.call_soon
 
 
 @pytest.mark.parametrize("name", SCENE_MUTATION_API_METHODS)

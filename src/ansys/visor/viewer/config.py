@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     )
     trame_log_dir: str | None = None
     perf_logging: bool = False  # enable via .visor YAML or by passing Settings(perf_logging=True)
+    pick_locator_budget_bytes: int = 1 << 30  # CLIENT pick locators' memory budget, estimated at 74 B per cell
     # Optional externally routed binding host. Read from env once at startup
     # if present; otherwise leave as None to allow per-instance host fallback.
     binding_host: str | None = Field(default_factory=lambda: os.environ.get("GLOW_PRODUCT_BINDING_HOST"))

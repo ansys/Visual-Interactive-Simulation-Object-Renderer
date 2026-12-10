@@ -1,9 +1,11 @@
 """
 Unit tests for ServerRenderer.
 
-Every test builds a real ServerRenderer (an off-screen VTK window that is
-never rendered) with a recording frame requester and a recording record
-publisher.  Expected values are hand-written literals.
+Every test builds a real ServerRenderer (an off-screen VTK window) with a
+recording frame requester and a recording record publisher.  The window is
+never rendered, except where a part-pick test draws it first so the pick
+takes the hardware-selection path.  Expected values are hand-written
+literals.
 """
 
 from __future__ import annotations
@@ -141,6 +143,11 @@ def test_render_requests_a_frame(renderer, requester):
     assert requester.count == 1
 
 
+def test_render_without_rebuild_requests_a_frame(renderer, requester):
+    renderer.render_without_rebuild()
+    assert requester.count == 1
+
+
 def test_not_found_on_a_hidden_highlight_requests_no_frame(renderer, requester):
     renderer.show_geometry_highlight(NoGeometryPick())
     assert requester.count == 0
@@ -215,6 +222,7 @@ class _ObservedServerRenderer(ServerRenderer):
 
 
 def test_never_renders(requester, publisher):
+    """No write renders the window, and neither does a part or geometry pick on a window that has never been drawn."""
     r = _ObservedServerRenderer((0.2, 0.4, 0.6), requester, publisher)
     _register_part(r)
     r.reset_camera(PART_BOUNDS)
@@ -224,6 +232,7 @@ def test_never_renders(requester, publisher):
     r.update_actor_count(1)
     r.set_viewport_size(64, 48)
     r.pick_part_at(32, 24)
+    r.pick_geometry_at(32, 24, "vertex")
     r.render()
     assert r.render_starts == 0
 
@@ -252,6 +261,10 @@ def test_set_background_rgb_sets_vtk_background(renderer):
 def test_set_background_rgb_sets_background_rgb(renderer):
     renderer.set_background_rgb((0.25, 0.5, 0.75))
     assert renderer.background_rgb == (0.25, 0.5, 0.75)
+
+
+def test_interactor_picker_casts_at_zero_tolerance(renderer):
+    assert renderer._render_window_interactor.GetPicker().GetTolerance() == 0.0
 
 
 def test_cross_section_visibility_turns_widget_on(renderer):
@@ -290,6 +303,7 @@ def test_annotation_is_none(renderer):
     ids=["hit", "miss"],
 )
 def test_pick_part_at_hit_and_miss(renderer, x, y, expected):
+    renderer.render_window.Render()
     assert renderer.pick_part_at(x, y) == expected
 
 
@@ -311,7 +325,50 @@ def test_pick_part_at_skips_the_outline(renderer, outline_bounds, x, y, expected
     renderer.set_bounding_box_visibility(True)
     renderer.update_actor_count(1)
     assert _outline_actor(renderer).GetVisibility() == 1
+    renderer.render_window.Render()
     assert renderer.pick_part_at(x, y) == expected
+
+
+def test_pick_part_at_on_a_drawn_window_is_one_selection_render(requester, publisher):
+    """A part pick on a drawn window renders it once more: the selection pass."""
+    r = _ObservedServerRenderer((0.2, 0.4, 0.6), requester, publisher)
+    _register_part(r)
+    r.reset_camera(PART_BOUNDS)
+    r.render_window.Render()
+    assert r.render_starts == 1
+
+    assert r.pick_part_at(150, 150) == PART_NODE_ID
+    assert r.render_starts == 2
+
+
+def test_pick_part_at_on_a_drawn_window_requests_no_frame_and_keeps_the_camera(renderer, requester):
+    # A record of its own: sync_camera stores it by identity, and the
+    # set_projection write mutates a shared one in place.
+    renderer.sync_camera(
+        VisorCameraState(
+            position=[0.0, 0.0, 9.0],
+            focal_point=[0.0, 0.0, 0.0],
+            view_up=[0.0, 1.0, 0.0],
+            clipping_range=[1.0, 20.0],
+            parallel_projection=False,
+            view_angle=25.0,
+            parallel_scale=3.0,
+        )
+    )
+    renderer.render_window.Render()
+    requester.count = 0
+
+    assert renderer.pick_part_at(150, 150) == PART_NODE_ID
+    assert requester.count == 0
+    assert renderer._read_pipeline_camera().model_dump(by_alias=True) == {
+        "position": [0.0, 0.0, 9.0],
+        "focalPoint": [0.0, 0.0, 0.0],
+        "viewUp": [0.0, 1.0, 0.0],
+        "clippingRange": [1.0, 20.0],
+        "parallelProjection": False,
+        "viewAngle": 25.0,
+        "parallelScale": 3.0,
+    }
 
 
 def _renderer_with_part(requester, publisher, dataset, bounds) -> ServerRenderer:
@@ -327,6 +384,7 @@ def test_pick_geometry_at_finds_the_face_of_a_plane_part(requester, publisher):
     source = vtkPlaneSource()
     source.Update()
     r = _renderer_with_part(requester, publisher, source.GetOutput(), [-0.5, 0.5, -0.5, 0.5, 0.0, 0.0])
+    r.render_window.Render()
 
     assert r.pick_geometry_at(150, 150, "face") == FacePick(
         area=1.0,
@@ -335,6 +393,7 @@ def test_pick_geometry_at_finds_the_face_of_a_plane_part(requester, publisher):
 
 
 def test_pick_geometry_at_miss_is_not_found(renderer):
+    renderer.render_window.Render()
     assert renderer.pick_geometry_at(2, 2, "vertex") == NoGeometryPick()
 
 
@@ -406,22 +465,53 @@ def test_pick_part_in_view_skips_an_unseen_part(renderer, hide):
     assert renderer.pick_part_in_view(view, 300, 200) is None
 
 
+def test_view_window_holds_no_native_graphics_window(renderer):
+    """The in-view pick window is the context-free generic window, not the platform's native one."""
+    view = PickView(camera_state=_VIEW_CAMERA, width=600, height=400)
+
+    assert renderer._view_window(view).GetClassName() == "vtkGenericOpenGLRenderWindow"
+
+
 @pytest.mark.parametrize(
-    ("offset", "expected"),
-    [
-        (2, EdgePick(point_a=[-1.0, 0.0, 0.0], point_b=[1.0, 0.0, 0.0], length=2.0)),
-        (6, NoGeometryPick()),
-    ],
-    ids=["2px_hit", "6px_miss"],
+    ("x", "expected"),
+    [(240, PART_NODE_ID), (241, None)],
+    ids=["6px_hit", "7px_miss"],
 )
-def test_pick_geometry_in_view_resolves_tolerance_through_the_view(requester, publisher, offset, expected):
-    """The picker tolerance resolves through the view's 600x400 window: 2 px off a line part is a hit, 6 px is not."""
+def test_pick_part_at_reaches_a_part_within_the_radius(renderer, x, expected):
+    """At pixel scale 1 the miss radius is 6 device px: the sphere's nearest pixel is 6 px from (240, 150) and 7 px from (241, 150)."""
+    renderer.render_window.Render()
+    assert renderer.pick_part_at(x, 150) == expected
+
+
+_LINE_VIEW_CAMERA = VisorCameraState(
+    position=[0.0, -0.005, 9.0],
+    focal_point=[0.0, -0.005, 0.0],
+    view_up=[0.0, 1.0, 0.0],
+    clipping_range=[1.0, 20.0],
+    parallel_projection=True,
+    view_angle=30.0,
+    parallel_scale=2.0,
+)
+
+
+@pytest.mark.parametrize(
+    ("pixel_scale", "offset", "expected"),
+    [
+        (1.0, 6, EdgePick(point_a=[-1.0, 0.0, 0.0], point_b=[1.0, 0.0, 0.0], length=2.0)),
+        (1.0, 7, NoGeometryPick()),
+        (2.0, 12, EdgePick(point_a=[-1.0, 0.0, 0.0], point_b=[1.0, 0.0, 0.0], length=2.0)),
+    ],
+    ids=["6px_hit", "7px_miss", "scaled_12px_hit"],
+)
+def test_pick_geometry_in_view_reaches_a_line_within_the_radius(requester, publisher, pixel_scale, offset, expected):
+    """At 100 px per unit the line lies on the centre of row 200; the miss radius is 6 CSS px times the pixel scale."""
     source = vtkLineSource()
     source.SetPoint1(-1.0, 0.0, 0.0)
     source.SetPoint2(1.0, 0.0, 0.0)
     source.Update()
     r = _renderer_with_part(requester, publisher, source.GetOutput(), [-1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
-    view = PickView(camera_state=_VIEW_CAMERA, width=600, height=400)
+    r.set_pixel_scale(pixel_scale)
+    view = PickView(camera_state=_LINE_VIEW_CAMERA, width=600, height=400)
 
     assert r.pick_geometry_in_view(view, 300, 200 + offset, "edge") == expected
 

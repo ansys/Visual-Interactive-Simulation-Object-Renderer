@@ -30,7 +30,7 @@ def pipeline_instance():
     """PyTest fixture for pipeline instance."""
     server = get_server()
     assert server is not None, "get_server() returned None"
-    scene = VisorLocalScene(server)
+    scene = VisorLocalScene(server, schedule=lambda step: None)
     yield scene
     try:
         scene.clear()

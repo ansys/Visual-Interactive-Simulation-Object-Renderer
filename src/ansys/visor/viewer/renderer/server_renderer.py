@@ -6,6 +6,9 @@ ServerRenderer
 Owns an off-screen VTK pipeline and presents each write by asking a
 :class:`FrameRequester` for a streamed frame.  It never calls ``Render()``
 itself: every render happens on the streaming path, under the scene lock.
+The one exception is a part pick on a drawn window, whose selection pass
+renders the window once, under the caller's scene lock; that render is
+never streamed, since every streamed frame re-renders before it is read.
 Each camera and cross-section plane write also hands the record to a
 :class:`ViewRecordPublisher`, since a client of a streamed view has no camera
 or plane of its own to read.
@@ -19,12 +22,14 @@ import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
 from vtkmodules.vtkCommonCore import vtkObject
 from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
+from ansys.visor.viewer.renderer.gpu_selection_picker import GpuSelectionPicker
 from ansys.visor.viewer.renderer.pipeline_renderer import VtkPipelineRenderer
 from ansys.visor.viewer.renderer.streamed_protocols import (
     INITIAL_WINDOW_SIZE,
     FrameRequester,
     ViewRecordPublisher,
 )
+from ansys.visor.viewer.vtk.picking.part_picker import IPartPicker
 
 
 class ServerRenderer(VtkPipelineRenderer):
@@ -162,6 +167,10 @@ class ServerRenderer(VtkPipelineRenderer):
         """Request a frame; never renders on the calling thread."""
         self._frame_requester.request_frame()
 
+    def render_without_rebuild(self) -> None:
+        """Request a frame; a frame never rebuilds the client frontend."""
+        self._frame_requester.request_frame()
+
     # ------------------------------------------------------------------
     # VtkPipelineRenderer: publish hooks
     # ------------------------------------------------------------------
@@ -199,6 +208,14 @@ class ServerRenderer(VtkPipelineRenderer):
     def _initial_highlight_pixel_scale(self) -> float:
         """1.0 until the first resize; the window then sets the client's ratio."""
         return 1.0
+
+    # ------------------------------------------------------------------
+    # VtkPipelineRenderer: picking
+    # ------------------------------------------------------------------
+
+    def _window_picker(self) -> IPartPicker:
+        """The streamed window's picker: parts and cells by hardware selection, cells verified by exact rays."""
+        return GpuSelectionPicker(self._vtk_renderer, self._part_actors)
 
     # ------------------------------------------------------------------
     # VtkPipelineRenderer: backend hooks

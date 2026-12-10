@@ -4,7 +4,7 @@ import json
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Sequence
 
 from trame_server import Server
 
@@ -22,6 +22,10 @@ from ansys.visor.viewer.models.common.visor_variable_state import VisorVariableS
 from ansys.visor.viewer.models.persist.persisted_viewer_state import PersistedViewerStateV1
 from ansys.visor.viewer.models.runtime.dataset.runtime_dataset_state import RuntimePartProperties
 from ansys.visor.viewer.models.runtime.picking.geometry_pick import GeometryPick
+from ansys.visor.viewer.models.runtime.requests.part_batch_payloads import (
+    PartSelection,
+    PartVisibility,
+)
 from ansys.visor.viewer.models.runtime.scene.runtime_app_state import RuntimeAppState
 from ansys.visor.viewer.models.runtime.scene.runtime_scene_state import RuntimeSceneState
 from ansys.visor.viewer.models.runtime.scene.runtime_ui_state import RuntimeUIState
@@ -146,10 +150,10 @@ class VisorSceneBase(ABC):
         self._ui_state = ui_defaults.model_copy()
 
         # The server's variable records, keyed by composed identifier.  Created once
-        # here and never rebound.  Written only by _rebuild_variable_records_from_registry
-        # and _load_variable_records, under _vtk_lock, by assigning a new dict
-        # (copy-on-write) so the unlocked reader in
-        # get_scene_details never sees a dict change size.  Handed out only as
+        # here and never rebound.  Written only by _replace_variable_records,
+        # _load_variable_records and set_variable_range, under _vtk_lock, by assigning a new dict
+        # (copy-on-write) so the unlocked readers in get_scene_details and
+        # get_variable_records_json never see a dict change size.  Handed out only as
         # model_copy(deep=True): a shallow copy would share the dict and its entries.
         self._variable_records = VisorVariableRecords()
 
@@ -410,14 +414,30 @@ class VisorSceneBase(ABC):
         """Return the VisorVtkPipelineState as JSON string."""
         return json.dumps(self.get_scene_details().model_dump(by_alias=True))
 
+    def get_variable_records_json(self) -> str:
+        """Return the held variable records as JSON, keyed by composed identifier, dumped by alias.
+
+        Read without ``_vtk_lock``: every writer replaces the holder's dict whole
+        under the lock and never mutates it or its entries, so the dict read
+        here is a complete snapshot.
+        """
+        variables = self._variable_records.model_copy(deep=True).variables
+        return json.dumps(
+            {variable_id: record.model_dump(by_alias=True) for variable_id, record in variables.items()}
+        )
+
     def clear(self):
         """Remove all actors from the renderer and reset the scene.
+
+        Also discards the renderer's cross-section plane record, so the next
+        populate places a default plane on the new scene's bounds.
 
         Holds ``_vtk_lock``: deregistering actors mutates the VTK renderer.
         """
         with self._vtk_lock:
             if self._scene_graph is not None:
                 self._renderer.deregister_all()
+            self._renderer.reset_cross_section_plane()
             self._dataset_registry.clear()
             self._scene_graph = None
             self._rebuild_variable_records_from_registry()
@@ -468,8 +488,14 @@ class VisorSceneBase(ABC):
             self._update_widget_bounds()
             self._update_actor_count()
 
+    def check_dataset(self, input: VisorDatasetType) -> None:
+        """Raise ValueError if this scene cannot display the dataset; every dataset is accepted here."""
+
     def add_dataset(self, input: VisorDatasetType, metadata: ExtendedMetadata) -> int:
         """Set the input dataset and metadata for the scene graph.
+
+        The dataset is first passed to :meth:`check_dataset`, whose
+        ``ValueError`` leaves the scene unchanged.
 
         Each part's record, seeded from the metadata when the dataset is
         registered, is applied to that part's pipeline through
@@ -485,6 +511,8 @@ class VisorSceneBase(ABC):
                 msg = "Input dataset is None, cannot load dataset."
                 logger.error(msg)
                 raise ValueError(msg)
+
+            self.check_dataset(input)
 
             # Ensure unique dataset name
             dataset_name = self._dataset_registry.get_sanitized_metadata_name(metadata)
@@ -578,11 +606,13 @@ class VisorSceneBase(ABC):
             with timer.phase("update_descendant_parts"):
                 dataset_node.refresh_descendant_variable_metadata(include_self=True)
 
-            # After the reload and the metadata refresh: a width change changes the id.
+            # After the reload and the metadata refresh: the defaults follow the new
+            # data, an unedited slot follows its default and a custom slot is kept.
             self._rebuild_variable_records_from_registry()
 
+            # Data only: the frontend is updated in place, never rebuilt.
             with timer.phase("render"):
-                self.render()
+                self._renderer.render_without_rebuild()
 
             timer.log()
 
@@ -590,14 +620,23 @@ class VisorSceneBase(ABC):
         """Rebuild the held records from the registry, carrying custom ranges, then reconcile part references;
         under ``_vtk_lock``.
 
-        Used at add, remove, clear and update.  Assigns a new dict to the holder
-        (copy-on-write); never mutates the live dict or its entries, so the dict
-        it replaces is still intact when it is handed to
-        :meth:`_reconcile_part_color_variables` as the previous records.
+        Used at add, remove, clear and variable update.  A slot at its default
+        follows the new default; a custom slot keeps its range.
+        """
+        with self._vtk_lock:
+            records = VisorVariableRecords.from_registry(self._dataset_registry, self._variable_records).variables
+            self._replace_variable_records(records)
+
+    def _replace_variable_records(self, records: Dict[str, VisorVariableRecord]) -> None:
+        """Swap *records* into the holder, then reconcile part references against the replaced dict;
+        under ``_vtk_lock``.
+
+        Assigns a new dict to the holder (copy-on-write); never mutates the live
+        dict or its entries, so the dict it replaces is still intact when it is
+        handed to :meth:`_reconcile_part_color_variables` as the previous records.
         """
         with self._vtk_lock:
             previous = self._variable_records.variables
-            records = VisorVariableRecords.from_registry(self._dataset_registry, self._variable_records).variables
             self._variable_records.variables = records
             logger.debug("variable records rebuilt from registry: %d records", len(records))
             self._reconcile_part_color_variables(previous)
@@ -748,12 +787,38 @@ class VisorSceneBase(ABC):
         bounds semantics, not a defect in this fan-out.
         """
         with self._vtk_lock:
-            if not self._dataset_registry.set_part_visibility(node_id, visible):
-                logger.debug("set_part_visibility: no dataset owns node %s; skipping.", node_id)
+            if not self._apply_part_visibility(node_id, visible):
                 return
-            self._renderer.apply_visibility(node_id, visible)
             self._update_widget_bounds()
             self._update_actor_count()
+
+    def set_parts_visibility(self, visibilities: Sequence[PartVisibility]) -> None:
+        """Set the visibility of several parts in one critical section.
+
+        Each element is applied as :meth:`set_part_visibility` applies one
+        part; an unresolvable node id is a logged skip, not a stop.  The widget
+        fan-out runs once after the loop, and only when at least one part was
+        applied.
+        """
+        with self._vtk_lock:
+            applied = False
+            for part in visibilities:
+                applied = self._apply_part_visibility(part.node_id, part.visible) or applied
+            if not applied:
+                return
+            self._update_widget_bounds()
+            self._update_actor_count()
+
+    def _apply_part_visibility(self, node_id: int, visible: bool) -> bool:
+        """Write one part's visibility record and apply it; the caller holds the lock.
+
+        Returns ``False``, after a debug log, when no dataset owns *node_id*.
+        """
+        if not self._dataset_registry.set_part_visibility(node_id, visible):
+            logger.debug("set_part_visibility: no dataset owns node %s; skipping.", node_id)
+            return False
+        self._renderer.apply_visibility(node_id, visible)
+        return True
 
     def set_part_opacity(self, node_id: int, opacity: float) -> None:
         """Set the opacity of the part identified by *node_id*."""
@@ -795,11 +860,25 @@ class VisorSceneBase(ABC):
         ``get_part_state`` cannot return ``None`` at this point.
         """
         with self._vtk_lock:
-            if not self._dataset_registry.set_part_selected(node_id, selected):
-                logger.debug("set_part_selected: no dataset owns node %s; skipping.", node_id)
-                return
-            diffuse_rgb = self._dataset_registry.get_part_state(node_id).diffuse_rgb
-            self._renderer.apply_selected(node_id, selected, diffuse_rgb)
+            self._apply_part_selected(node_id, selected)
+
+    def set_parts_selected(self, selections: Sequence[PartSelection]) -> None:
+        """Select or deselect several parts in one critical section.
+
+        Each element is applied as :meth:`set_part_selected` applies one part;
+        an unresolvable node id is a logged skip, not a stop.
+        """
+        with self._vtk_lock:
+            for part in selections:
+                self._apply_part_selected(part.node_id, part.selected)
+
+    def _apply_part_selected(self, node_id: int, selected: bool) -> None:
+        """Write one part's selection record and apply it; the caller holds the lock."""
+        if not self._dataset_registry.set_part_selected(node_id, selected):
+            logger.debug("set_part_selected: no dataset owns node %s; skipping.", node_id)
+            return
+        diffuse_rgb = self._dataset_registry.get_part_state(node_id).diffuse_rgb
+        self._renderer.apply_selected(node_id, selected, diffuse_rgb)
 
     def set_part_color_variable(
             self,

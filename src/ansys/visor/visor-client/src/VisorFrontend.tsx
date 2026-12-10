@@ -5,12 +5,14 @@ import VisorAppState from './state/appstate/VisorAppState.tsx';
 import VisorDatasetState from './state/appstate/VisorDatasetState.tsx';
 import VisorPartState from './state/appstate/VisorPartState.tsx';
 import VisorSceneState from './state/appstate/VisorSceneState.tsx';
+import type VisorVariableState from './state/appstate/VisorVariableState.tsx';
 import { TreeViewUtil } from './treeview/TreeView.tsx';
 import { StateInput } from './state/appstate/VisorStateCommon.tsx';
 import VisorVtkSceneNode from './state/appstate/vtkInfo/VisorVtkSceneNode.tsx';
 import { IRenderer, VisorCameraState } from './renderer/IRenderer';
-import type { TrameTriggerSender } from './renderer/IRenderer';
+import type { PickGeometryResult, TrameTriggerSender } from './renderer/IRenderer';
 import { ViewerClickDispatcher } from './input/ViewerClickDispatcher';
+import { LatestPickSequencer, STALE } from './input/LatestPickSequencer';
 import { Panel_TopRight_Util } from './components/ui-panels/Panel_TopRight_Util.tsx';
 import { Panel_TopLeft_Util } from './components/ui-panels/Panel_TopLeft_Util.tsx';
 import { FullscreenWidget } from './widgets/fullscreenWidget.ts';
@@ -120,6 +122,8 @@ export class VisorFrontend {
         // One part pick at a time, for every click of this frontend, whichever
         // renderer is behind it.
         const viewerClicks = new ViewerClickDispatcher();
+        // Only the latest geometry pick highlights and reaches listeners.
+        const geometryPicks = new LatestPickSequencer<PickGeometryResult>();
         this.addViewerClickedListener = (callback) => {
             return viewerClicks.addListener((nodeId, ctrlKey, shiftKey, _normX, _normY) => {
                 const node =
@@ -137,6 +141,7 @@ export class VisorFrontend {
         this.getSelectionMode = () => selectionMode;
         this.setSelectionMode = (mode: SelectionMode) => {
             selectionMode = mode;
+            geometryPicks.invalidate();
             // Clear the geometry highlight whenever mode changes
             renderer.clearGeometryHighlight();
             for (const cb of selectionModeChangedListeners.values()) cb(mode);
@@ -154,7 +159,10 @@ export class VisorFrontend {
         this.pickGeometryAsync = async (normX: number, normY: number) => {
             const mode = selectionMode;
             if (mode === 'part') return null;
-            const result = await renderer.pickGeometryAsync(normX, normY, mode);
+            const result = await geometryPicks.runAsync(() =>
+                renderer.pickGeometryAsync(normX, normY, mode)
+            );
+            if (result === STALE) return null;
             // Highlight the picked feature; the renderer decides where it is drawn
             renderer.setGeometryHighlightAsync(result).catch(() => {});
             for (const cb of geometryPickedListeners.values()) cb(result);
@@ -184,6 +192,7 @@ export class VisorFrontend {
             // Cleared first, so a second call is a no-op.
             this.#canvasClickRemover = null;
             remover?.();
+            geometryPicks.invalidate();
         };
         this.sceneGraph = sceneGraph;
         this.treeViewUtilPromise = treeViewUtilPromise;
@@ -517,6 +526,14 @@ export class VisorFrontend {
             }
             await renderer.resizeAsync();
         };
+        this.applyVariableRecordsAsync = async (records) => {
+            variableManager.setRecords(records);
+            // setRecords fires nothing; the legend re-reads only on a refresh.
+            if (isPanelTopRightUtilSet()) {
+                const panelTopRight = await panelTopRightUtilPromise;
+                await panelTopRight.refreshSelectionAsync();
+            }
+        };
         Object.freeze(this);
     }
 
@@ -576,6 +593,8 @@ export class VisorFrontend {
     setOrthographicModeAsync: (enable?: boolean) => Promise<void>;
     getAppStateAsync: (keyedByName?: boolean) => Promise<VisorAppState>;
     setAppStateAsync: (state?: StateInput<VisorAppState>, updateUI?: boolean) => Promise<void>;
+    /** Swap the held variable records and refresh the legend from them. */
+    applyVariableRecordsAsync: (records: VisorVariableState[]) => Promise<void>;
     // Selection mode
     getSelectionMode: () => 'part' | 'vertex' | 'edge' | 'face';
     setSelectionMode: (mode: 'part' | 'vertex' | 'edge' | 'face') => void;
@@ -583,5 +602,6 @@ export class VisorFrontend {
         callback: (mode: 'part' | 'vertex' | 'edge' | 'face') => void
     ) => () => void;
     addGeometryPickedListener: (callback: (result: any) => void) => () => void;
+    /** Geometry-pick at a point; only the latest pick highlights and reaches listeners, and a superseded one resolves to null. */
     pickGeometryAsync: (normX: number, normY: number) => Promise<any>;
 }
