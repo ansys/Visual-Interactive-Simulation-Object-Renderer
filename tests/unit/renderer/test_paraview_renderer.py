@@ -40,6 +40,7 @@ class _FakeSession:
         self.deleted_maps: list[int] = []
         self.extracts: list[SimpleNamespace] = []
         self.extracted: list[tuple[str, list[str]]] = []
+        self.drawn_over: list[SimpleNamespace] = []
         self.centers: list[list[float]] = []
 
     def open(self, path):
@@ -61,6 +62,9 @@ class _FakeSession:
 
     def set_extracted_blocks(self, extract, selectors):
         self.extracted.append((extract.path, list(selectors)))
+
+    def draw_over_coincident_surfaces(self, rep):
+        self.drawn_over.append(rep)
 
     def point_count(self, source):
         return self.reported_points
@@ -212,7 +216,25 @@ def test_register_node_shows_the_leafs_block_on_one_representation():
     renderer.register_node(SimpleNamespace(id=1, name="rib"), rib)
     renderer.flush_writes()
 
-    assert (len(session.reps), _last_write(session, "BlockSelectors")) == (1, ["/Root/body/rib"])
+    assert (session.reps[0].shows.path, _last_write_to(session, session.reps[0], "BlockSelectors")) == (
+        "/shared/mb.vtm",
+        ["/Root/body/rib"],
+    )
+
+
+def test_a_composite_source_creates_its_selected_group_hidden_at_open():
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+    root, _ = _wing_and_body()
+
+    renderer.open_source("mb", "/shared/mb.vtm", root)
+
+    assert (
+        [e.selectors for e in session.extracts],
+        session.reps[1].shows.path,
+        _last_write_to(session, session.reps[1], "Visibility"),
+        session.drawn_over,
+    ) == ([[]], "extract0", 0, [session.reps[1]])
 
 
 @pytest.mark.parametrize(
@@ -385,28 +407,55 @@ def test_deregister_node_releases_its_map():
     assert session.deleted_maps == [0]
 
 
-def test_a_selected_block_is_drawn_tinted_by_its_own_group_not_by_the_representation():
+def test_selecting_a_block_writes_nothing_to_its_source_representation():
     session = _FakeSession()
     renderer, _ = _renderer(session)
     _register_wing_and_rib(renderer)
+    renderer.apply_diffuse_color(2, 1.0, 0.5, 0.0)
+    renderer.flush_writes()
+    session.writes.clear()
+
+    renderer.apply_selected(2, True, [1.0, 0.5, 0.0])
+    renderer.flush_writes()
+
+    assert [(prop, value) for rep, prop, value in session.writes if rep is session.reps[0]] == []
+
+
+def test_a_selected_block_is_drawn_tinted_by_its_own_group_over_the_representation():
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+    _register_wing_and_rib(renderer)
+    renderer.apply_diffuse_color(2, 1.0, 0.5, 0.0)
 
     renderer.apply_selected(2, True, [1.0, 0.5, 0.0])
     renderer.flush_writes()
     group = session.reps[1]
 
-    assert (_last_write_to(session, session.reps[0], "BlockSelectors"), [e.selectors for e in session.extracts]) == (
-        ["/Root/wing"],
-        [["/Root/body/rib"]],
-    )
     assert [(prop, value) for rep, prop, value in session.writes if rep is group] == [
+        ("Visibility", 0),
         ("AmbientColor", [0.0, 62 / 255, 111 / 255]),
         ("Ambient", 0.5),
         ("Diffuse", 0.5),
+        ("Representation", "Surface"),
         ("Visibility", 1),
         ("DiffuseColor", [1.0, 0.5, 0.0]),
         ("Opacity", 1.0),
         ("LookupTable", None),
     ]
+
+
+def test_writing_an_unchanged_block_colour_writes_nothing():
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+    _register_wing_and_rib(renderer)
+    renderer.apply_diffuse_color(2, 1.0, 0.5, 0.0)
+    renderer.flush_writes()
+    session.writes.clear()
+
+    renderer.apply_diffuse_color(2, 1.0, 0.5, 0.0)
+    renderer.flush_writes()
+
+    assert session.writes == []
 
 
 def test_hiding_a_selected_block_drops_it_from_its_group():
@@ -421,8 +470,8 @@ def test_hiding_a_selected_block_drops_it_from_its_group():
     renderer.flush_writes()
 
     assert ([e.selectors for e in session.extracts], session.extracted) == (
-        [["/Root/wing", "/Root/body/rib"]],
-        [("extract0", ["/Root/wing"])],
+        [[]],
+        [("extract0", ["/Root/wing", "/Root/body/rib"]), ("extract0", ["/Root/wing"])],
     )
 
 
@@ -430,18 +479,22 @@ def test_selected_blocks_of_different_colours_are_drawn_by_one_group_each():
     session = _FakeSession()
     renderer, _ = _renderer(session)
     _register_wing_and_rib(renderer)
+    renderer.apply_diffuse_color(1, 1.0, 0.0, 0.0)
+    renderer.apply_diffuse_color(2, 0.0, 1.0, 0.0)
 
     renderer.apply_selected(1, True, [1.0, 0.0, 0.0])
     renderer.apply_selected(2, True, [0.0, 1.0, 0.0])
     renderer.flush_writes()
 
-    assert [e.selectors for e in session.extracts] == [["/Root/wing"], ["/Root/body/rib"]]
+    assert session.extracted == [("extract0", ["/Root/wing"]), ("extract1", ["/Root/body/rib"])]
 
 
 def test_reselecting_reuses_the_hidden_group():
     session = _FakeSession()
     renderer, _ = _renderer(session)
     _register_wing_and_rib(renderer)
+    renderer.apply_diffuse_color(1, 1.0, 0.0, 0.0)
+    renderer.apply_diffuse_color(2, 0.0, 1.0, 0.0)
     renderer.apply_selected(1, True, [1.0, 0.0, 0.0])
     renderer.flush_writes()
     renderer.apply_selected(1, False, [1.0, 0.0, 0.0])
@@ -451,7 +504,10 @@ def test_reselecting_reuses_the_hidden_group():
     renderer.flush_writes()
     group = session.reps[1]
 
-    assert (len(session.extracts), session.extracted) == (1, [("extract0", ["/Root/body/rib"])])
+    assert (len(session.extracts), session.extracted) == (
+        1,
+        [("extract0", ["/Root/wing"]), ("extract0", ["/Root/body/rib"])],
+    )
     assert (_last_write_to(session, group, "Visibility"), _last_write_to(session, group, "DiffuseColor")) == (
         1,
         [0.0, 1.0, 0.0],
@@ -562,7 +618,7 @@ def test_close_source_deletes_the_source_and_the_maps_its_parts_used():
     renderer.close_source("mb")
     renderer.flush_writes()
 
-    assert ([d.path for d in session.deleted], session.deleted_maps) == (["/shared/mb.vtm"], [0])
+    assert ([d.path for d in session.deleted], session.deleted_maps) == (["extract0", "/shared/mb.vtm"], [0])
 
 
 @pytest.mark.parametrize(
@@ -624,7 +680,10 @@ def test_a_burst_of_selection_changes_makes_one_group():
     renderer.apply_selected(2, False, [1.0, 1.0, 1.0])
     renderer.flush_writes()
 
-    assert ([e.selectors for e in session.extracts], session.extracted) == ([["/Root/b0", "/Root/b2"]], [])
+    assert ([e.selectors for e in session.extracts], session.extracted) == (
+        [[]],
+        [("extract0", ["/Root/b0", "/Root/b2"])],
+    )
 
 
 def test_a_released_map_is_deleted_only_after_the_lists_are_written():
@@ -654,7 +713,7 @@ def test_flush_writes_nothing_when_nothing_changed():
 
     renderer.flush_writes()
 
-    assert (session.writes, session.extracts) == ([], [])
+    assert (session.writes, len(session.extracts)) == ([], 1)
 
 
 def test_record_pipeline_camera_rotates_about_the_focal_point_a_gesture_left():

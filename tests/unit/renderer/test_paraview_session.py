@@ -2,20 +2,25 @@
 Unit tests for PvSimpleSession.
 
 A fake ``paraview.simple`` module is placed in ``sys.modules``, so the
-session's constructor-time import finds it and no ParaView is needed.
+session's constructor-time import finds it and no ParaView is needed; the
+shader template test renders through the installed VTK instead.
 Expected values are hand-written literals.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 import types
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from vtkmodules.vtkCommonCore import vtkPoints
-from vtkmodules.vtkCommonDataModel import vtkPolyData
+import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
+from vtkmodules.vtkCommonCore import VTK_OBJECT, vtkCommand, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkMultiBlockDataSet, vtkPolyData
+from vtkmodules.vtkFiltersSources import vtkSphereSource
+from vtkmodules.vtkRenderingCore import vtkActor, vtkCompositePolyDataMapper, vtkRenderer, vtkRenderWindow
 
 from ansys.visor.viewer.core.errors import PvserverConnectionError
 from ansys.visor.viewer.core.pvserver_address import PvserverAddress
@@ -196,6 +201,63 @@ def test_extract_blocks_keeps_the_selectors_and_set_extracted_blocks_rewrites_th
     session.set_extracted_blocks(extract, ["/Root/body/rib"])
 
     assert (first, extract.Selectors) == ((source, ["/Root/wing"]), ["/Root/body/rib"])
+
+
+def test_draw_over_coincident_surfaces_writes_the_depth_bias_replacement(monkeypatch):
+    _, session = _session(monkeypatch)
+    rep = SimpleNamespace()
+
+    session.draw_over_coincident_surfaces(rep)
+
+    assert (rep.UseShaderReplacements, json.loads(rep.ShaderReplacements)) == (
+        1,
+        [
+            {
+                "type": "vertex",
+                "original": "//VTK::PositionVC::Impl",
+                "replacement": "//VTK::PositionVC::Impl\n  gl_Position.z -= 0.0001 * gl_Position.w;\n",
+                "replaceFirst": True,
+                "replaceAll": False,
+            }
+        ],
+    )
+
+
+def test_the_depth_bias_tag_is_in_the_installed_vertex_shader_template():
+    """The installed VTK's vertex shader, built with the session's replacements, carries the bias line.
+
+    A replacement whose tag is not in the template is dropped without an
+    error, so without this the bias, and the tint over coincident faces,
+    would be lost silently.
+    """
+    sphere = vtkSphereSource()
+    sphere.Update()
+    blocks = vtkMultiBlockDataSet()
+    blocks.SetBlock(0, sphere.GetOutput())
+    mapper = vtkCompositePolyDataMapper()
+    mapper.SetInputDataObject(blocks)
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    for item in json.loads(PvSimpleSession.depth_bias_replacements()):
+        actor.GetShaderProperty().AddVertexShaderReplacement(
+            item["original"], item["replaceFirst"], item["replacement"], item["replaceAll"]
+        )
+    renderer = vtkRenderer()
+    renderer.AddActor(actor)
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(1)
+    window.SetSize(32, 32)
+    window.AddRenderer(renderer)
+    sources: list[str] = []
+
+    def record_vertex_source(caller, event, program):
+        sources.append(program.GetVertexShader().GetSource())
+
+    record_vertex_source.CallDataType = VTK_OBJECT
+    mapper.AddObserver(vtkCommand.UpdateShaderEvent, record_vertex_source)
+    window.Render()
+
+    assert [("gl_Position.z -= 0.0001 * gl_Position.w;" in source) for source in sources] == [True]
 
 
 def test_reset_camera_rotates_about_the_centre_of_the_bounds(monkeypatch):
