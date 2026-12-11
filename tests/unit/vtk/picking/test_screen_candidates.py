@@ -135,6 +135,75 @@ def test_candidate_cells_empty_polydata():
     assert candidate_cells(vtkPolyData(), world_to_display_matrix(renderer), (0.0, 1.0, 0.0, 1.0)).size == 0
 
 
+def test_candidate_cells_keeps_a_cell_spanning_the_square_with_no_point_inside():
+    """A thin quad from display x 25 to 75 crosses the square [44, 56]² with every point outside it; the same quad above the square does not."""
+    window, renderer = _renderer(100, 100, parallel=True)
+    polydata = _polydata(
+        [
+            (-0.5, -0.01, 0.0),
+            (0.5, -0.01, 0.0),
+            (0.5, 0.01, 0.0),
+            (-0.5, 0.01, 0.0),
+            (-0.5, 0.5, 0.0),
+            (0.5, 0.5, 0.0),
+            (0.5, 0.6, 0.0),
+            (-0.5, 0.6, 0.0),
+        ],
+        polys=[(0, 1, 2, 3), (4, 5, 6, 7)],
+    )
+
+    found = candidate_cells(polydata, world_to_display_matrix(renderer), (44.0, 56.0, 44.0, 56.0))
+
+    assert found.tolist() == [0]
+
+
+def test_candidate_cells_mixed_triangles_and_quads_in_id_order():
+    """Polygons of 3 and 4 points: the triangle (id 0) and quad (id 3) at the centre meet the square [44, 56]², the quad (id 1) and triangle (id 2) at display x 90 to 95 do not."""
+    window, renderer = _renderer(100, 100, parallel=True)
+    polydata = _polydata(
+        [
+            (-0.1, -0.1, 0.0),
+            (0.1, -0.1, 0.0),
+            (0.0, 0.1, 0.0),
+            (0.8, -0.1, 0.0),
+            (0.9, -0.1, 0.0),
+            (0.9, 0.1, 0.0),
+            (0.8, 0.1, 0.0),
+            (-0.05, -0.05, 0.0),
+            (0.05, -0.05, 0.0),
+            (0.05, 0.05, 0.0),
+            (-0.05, 0.05, 0.0),
+        ],
+        polys=[(0, 1, 2), (3, 4, 5, 6), (3, 4, 5), (7, 8, 9, 10)],
+    )
+
+    found = candidate_cells(polydata, world_to_display_matrix(renderer), (44.0, 56.0, 44.0, 56.0))
+
+    assert found.tolist() == [0, 3]
+
+
+def test_candidate_cells_keeps_a_cell_touching_the_square_edge():
+    """The square [50, 60] × [40, 60]: quad 0 ends at display x 50, on the square's left edge, and is kept; quad 1 ends at x 49 and is not."""
+    window, renderer = _renderer(100, 100, parallel=True)
+    polydata = _polydata(
+        [
+            (-0.5, -0.1, 0.0),
+            (0.0, -0.1, 0.0),
+            (0.0, 0.1, 0.0),
+            (-0.5, 0.1, 0.0),
+            (-0.5, -0.1, 0.0),
+            (-0.02, -0.1, 0.0),
+            (-0.02, 0.1, 0.0),
+            (-0.5, 0.1, 0.0),
+        ],
+        polys=[(0, 1, 2, 3), (4, 5, 6, 7)],
+    )
+
+    found = candidate_cells(polydata, world_to_display_matrix(renderer), (50.0, 60.0, 40.0, 60.0))
+
+    assert found.tolist() == [0]
+
+
 def _actor(polydata):
     mapper = vtkPolyDataMapper()
     mapper.SetInputData(polydata)
