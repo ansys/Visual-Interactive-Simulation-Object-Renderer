@@ -604,6 +604,20 @@ describe('the legend follows a delivery with no selection change', () => {
         expect(legendRow(container, 'Max').input.value).toBe('7');
     });
 
+    test('scalar legend reads magnitudeRange (-1), not ranges[0], after delivery', async () => {
+        const { container } = await mountOnDeliveredRecord(
+            pressureRecord({
+                magnitudeRange: [3, 7],
+                ranges: [[2, 8]],
+            }),
+            PRESSURE_ID,
+            -1
+        );
+
+        expect(legendRow(container, 'Min').input.value).toBe('3');
+        expect(legendRow(container, 'Max').input.value).toBe('7');
+    });
+
     test('reset shows the delivered default range', async () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
