@@ -563,6 +563,10 @@ export const Panel_TopRight: FC<{
                         <th>Array Name:</th>
                         <td>${escapeHtml(variableMetadata.name)}</td>
                         </tr>
+                        <tr>
+                        <th>Array Shape:</th>
+                        <td>${escapeHtml(variableMetadata.shape)}</td>
+                        </tr>
                         ${
                             variableMetadata.numComponents > 1
                                 ? `
