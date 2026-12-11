@@ -3781,6 +3781,7 @@ def test_get_variable_records_json_serves_the_held_records_by_alias(records_scen
             "defaultRanges": [[10.0, 20.0]],
             "magnitudeRange": [0.0, 49.0],
             "ranges": [[10.0, 20.0]],
+            "componentLabels": [],
         }
     }
 
@@ -3879,6 +3880,7 @@ def test_set_state_push_carries_the_record(scene, registry):
         "defaultRanges": [(10.0, 20.0)],
         "magnitudeRange": (1.0, 2.0),
         "ranges": [(3.0, 4.0)],
+        "componentLabels": [],
     }
 
 

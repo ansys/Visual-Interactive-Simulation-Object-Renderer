@@ -38,11 +38,7 @@ function makePressureArray(): VisorVtkDataArray {
     });
 }
 
-/**
- * The server's record for `pressure`, listing both parts.  A part's colour
- * variable is read from the record, not from the part's data arrays, so the
- * component range the descriptor carries is `ranges[0]`, the custom range.
- */
+/** Server record for scalar `pressure` on both parts; custom range on the magnitude slot. */
 function makePressureRecord(): VisorVariableState {
     return new VisorVariableState({
         id: VARIABLE_ID,
@@ -52,7 +48,7 @@ function makePressureRecord(): VisorVariableState {
         partIds: [PART_A_ID, PART_B_ID],
         defaultMagnitudeRange: [0, 10],
         defaultRanges: [[0, 10]],
-        magnitudeRange: [0, 10],
+        magnitudeRange: [2, 8],
         ranges: [[2, 8]],
     });
 }
@@ -128,7 +124,7 @@ function makeGraph(
 }
 
 /** Part A delivered coloured by the pressure variable, so a clear has something to remove. */
-const PART_A_COLOURED = { colorVariable: { variableId: VARIABLE_ID, variableComponent: 0 } };
+const PART_A_COLOURED = { colorVariable: { variableId: VARIABLE_ID, variableComponent: -1 } };
 
 function setUp(partAOverrides: Record<string, unknown> = {}) {
     const renderer = makeRendererDouble();
@@ -240,13 +236,13 @@ describe('colour by variable', () => {
     test('sends the descriptor for the part', async () => {
         const { renderer, partA } = setUp();
 
-        await partA.setColorVariableAsync(VARIABLE_ID, 0);
+        await partA.setColorVariableAsync(VARIABLE_ID, -1);
 
         expect(renderer.sendPartColorVariableAsync).toHaveBeenCalledWith(PART_A_ID, {
             variableId: 'POINT::pressure::1',
             variableType: 'POINT',
             variableName: 'pressure',
-            component: 0,
+            component: -1,
             min: 2,
             max: 8,
         });
@@ -255,13 +251,13 @@ describe('colour by variable', () => {
     test('still applies the colour variable to the client renderer', async () => {
         const { renderer, partA } = setUp();
 
-        await partA.setColorVariableAsync(VARIABLE_ID, 0);
+        await partA.setColorVariableAsync(VARIABLE_ID, -1);
 
         expect(renderer.setColorVariableAsync).toHaveBeenCalledWith(PART_A_ID, {
             variableId: 'POINT::pressure::1',
             variableType: 'POINT',
             variableName: 'pressure',
-            component: 0,
+            component: -1,
             min: 2,
             max: 8,
         });

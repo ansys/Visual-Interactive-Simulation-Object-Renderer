@@ -34,7 +34,7 @@ class MeshCreator:
     def num_points(self):
         return self.polydata.GetNumberOfPoints()
 
-    def add_variable(self, name, num_components, values):
+    def add_variable(self, name, num_components, values, component_names: List[str] | None = None):
         vals = np.asarray(values, dtype=np.float32)
 
         # Enforce correct shape
@@ -48,6 +48,11 @@ class MeshCreator:
         arr.SetName(name)
         arr.SetNumberOfComponents(num_components)
         arr.SetNumberOfTuples(self.num_points)
+        if component_names is not None:
+            if len(component_names) != num_components:
+                raise ValueError("component_names length must equal num_components")
+            for i, component_name in enumerate(component_names):
+                arr.SetComponentName(i, component_name)
 
         for i in range(self.num_points):
             if num_components == 1:
@@ -58,13 +63,25 @@ class MeshCreator:
         self.polydata.GetPointData().AddArray(arr)
         self.polydata.GetPointData().SetActiveScalars(name)
 
-    def add_constant_variable(self, name: str, num_components: int, constant_values: List[float]):
+    def add_constant_variable(
+        self,
+        name: str,
+        num_components: int,
+        constant_values: List[float],
+        component_names: List[str] | None = None,
+    ):
         values = self.get_constant_values(num_components, constant_values)
-        self.add_variable(name, num_components, values)
+        self.add_variable(name, num_components, values, component_names=component_names)
 
-    def add_random_variable(self, name: str, num_components: int, scale_factor=1.0):
+    def add_random_variable(
+        self,
+        name: str,
+        num_components: int,
+        scale_factor=1.0,
+        component_names: List[str] | None = None,
+    ):
         values = self.get_random_values(num_components, scale_factor=scale_factor)
-        self.add_variable(name, num_components, values)
+        self.add_variable(name, num_components, values, component_names=component_names)
 
     def get_constant_values(self, num_components: int, constant_values: List[float]) -> np.ndarray:
         """

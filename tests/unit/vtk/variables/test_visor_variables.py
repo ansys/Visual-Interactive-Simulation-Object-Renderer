@@ -23,6 +23,7 @@ class FakeVariableInfo:
     num_components: int
     ranges: List[Tuple[float, float]]
     magnitude_range: Optional[Tuple[float, float]]
+    component_labels: List[str]
 
 
 @dataclass
@@ -40,6 +41,7 @@ class FakeDataArray:
         num_tuples: int,
         component_ranges: List[Tuple[float, float]],
         magnitude_range: Optional[Tuple[float, float]] = None,
+        component_names: Optional[List[str]] = None,
     ):
         assert len(component_ranges) == num_components
         self._name = name
@@ -47,6 +49,7 @@ class FakeDataArray:
         self._num_tuples = num_tuples
         self._component_ranges = component_ranges
         self._magnitude_range = magnitude_range if magnitude_range is not None else (0.0, 0.0)
+        self._component_names = component_names or [""] * num_components
 
     def GetName(self): # noqa: N802
         return self._name
@@ -61,6 +64,9 @@ class FakeDataArray:
         if i < 0:
             return self._magnitude_range
         return self._component_ranges[i]
+
+    def GetComponentName(self, i: int):  # noqa: N802
+        return self._component_names[i]
 
 
 class FakeFieldData:
@@ -109,6 +115,7 @@ def test_visor_variable_from_array_and_conversions():
         num_tuples=100,
         component_ranges=[(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)],
         magnitude_range=(0.0, 3.5),
+        component_names=["X", "Y", "Z"],
     )
 
     var = tvmod.VisorVariable.from_array(index=2, arr=arr, variable_type=VisorVtkVariableType.POINT)
@@ -120,6 +127,7 @@ def test_visor_variable_from_array_and_conversions():
     assert var.num_points == 100
     assert var.ranges == [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]
     assert var.magnitude_range == (0.0, 3.5)
+    assert var.component_labels == ["X", "Y", "Z"]
 
     as_dict = var.to_dict()
     assert as_dict["index"] == 2
@@ -129,6 +137,7 @@ def test_visor_variable_from_array_and_conversions():
     assert as_dict["num_points"] == 100
     assert as_dict["ranges"] == [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]
     assert as_dict["magnitude_range"] == (0.0, 3.5)
+    assert as_dict["component_labels"] == ["X", "Y", "Z"]
 
     info = var.to_info()
     assert isinstance(info, FakeVariableInfo)
@@ -138,6 +147,7 @@ def test_visor_variable_from_array_and_conversions():
     assert info.num_components == 3
     assert info.ranges == [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]
     assert info.magnitude_range == (0.0, 3.5)
+    assert info.component_labels == ["X", "Y", "Z"]
 
 
 # ----- Tests for VisorVariables public API -----

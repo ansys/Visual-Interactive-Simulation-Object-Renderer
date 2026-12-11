@@ -53,6 +53,7 @@ class ResizeObserverStub {
 const PART_A_ID = 1;
 const PART_B_ID = 2;
 const PRESSURE_ID = 'POINT::pressure::1';
+const PRESSURE3_ID = 'POINT::pressure::3';
 const TEMPERATURE_ID = 'POINT::temperature::1';
 const VELOCITY_ID = 'POINT::velocity::2';
 
@@ -84,6 +85,30 @@ function temperatureRecord(): Record<string, unknown> {
         defaultRanges: [[-20, 100]],
         magnitudeRange: [-20, 100],
         ranges: [[-20, 100]],
+    };
+}
+
+/** A complete wire record for three-component `pressure`, listing part A. */
+function pressure3Record(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        id: PRESSURE3_ID,
+        arrayName: 'pressure',
+        type: 'POINT',
+        numComponents: 3,
+        partIds: [PART_A_ID],
+        defaultMagnitudeRange: [0, 10],
+        defaultRanges: [
+            [-1, 1],
+            [-2, 2],
+            [-3, 3],
+        ],
+        magnitudeRange: [2, 8],
+        ranges: [
+            [-1, 1],
+            [-2, 2],
+            [-3, 3],
+        ],
+        ...overrides,
     };
 }
 
@@ -554,7 +579,7 @@ describe('the legend follows a delivery with no selection change', () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
             PRESSURE_ID,
-            -1
+            0
         );
         expect(legendRow(container, 'Min').input.value).toBe('2');
         expect(legendRow(container, 'Max').input.value).toBe('8');
@@ -564,7 +589,10 @@ describe('the legend follows a delivery with no selection change', () => {
                 {
                     scene: {
                         variableStates: {
-                            [PRESSURE_ID]: pressureRecord({ magnitudeRange: [3, 7] }),
+                            [PRESSURE_ID]: pressureRecord({
+                                magnitudeRange: [3, 7],
+                                ranges: [[3, 7]],
+                            }),
                         },
                     },
                 },
@@ -576,11 +604,25 @@ describe('the legend follows a delivery with no selection change', () => {
         expect(legendRow(container, 'Max').input.value).toBe('7');
     });
 
+    test('scalar legend reads magnitudeRange (-1), not ranges[0], after delivery', async () => {
+        const { container } = await mountOnDeliveredRecord(
+            pressureRecord({
+                magnitudeRange: [3, 7],
+                ranges: [[2, 8]],
+            }),
+            PRESSURE_ID,
+            -1
+        );
+
+        expect(legendRow(container, 'Min').input.value).toBe('3');
+        expect(legendRow(container, 'Max').input.value).toBe('7');
+    });
+
     test('reset shows the delivered default range', async () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
             PRESSURE_ID,
-            -1
+            0
         );
 
         await act(async () => {
@@ -588,7 +630,10 @@ describe('the legend follows a delivery with no selection change', () => {
                 {
                     scene: {
                         variableStates: {
-                            [PRESSURE_ID]: pressureRecord({ defaultMagnitudeRange: [-1, 12] }),
+                            [PRESSURE_ID]: pressureRecord({
+                                defaultMagnitudeRange: [-1, 12],
+                                defaultRanges: [[-1, 12]],
+                            }),
                         },
                     },
                 },
@@ -608,12 +653,17 @@ describe('an in-place records apply', () => {
     /** The server's records payload holding one pressure record with a new default range. */
     function recordsWithNewDefault(): VisorVariableState[] {
         return VisorVariableState.listFromRecordsJson(
-            JSON.stringify({ [PRESSURE_ID]: pressureRecord({ defaultMagnitudeRange: [-1, 12] }) })
+            JSON.stringify({
+                [PRESSURE_ID]: pressureRecord({
+                    defaultMagnitudeRange: [-1, 12],
+                    defaultRanges: [[-1, 12]],
+                }),
+            })
         );
     }
 
     test('the held record takes the applied default range', async () => {
-        const { frontend } = await mountOnDeliveredRecord(pressureRecord(), PRESSURE_ID, -1);
+        const { frontend } = await mountOnDeliveredRecord(pressureRecord(), PRESSURE_ID, 0);
 
         await act(async () => {
             await frontend.applyVariableRecordsAsync(recordsWithNewDefault());
@@ -628,7 +678,7 @@ describe('an in-place records apply', () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
             PRESSURE_ID,
-            -1
+            0
         );
 
         await act(async () => {
@@ -646,8 +696,8 @@ describe('an in-place records apply', () => {
 describe('the range trigger is sent for an edit and never for a delivery', () => {
     test('an apply click on the magnitude sends one set_variable_range with component -1', async () => {
         const { container, triggerSender } = await mountOnDeliveredRecord(
-            pressureRecord(),
-            PRESSURE_ID,
+            pressure3Record(),
+            PRESSURE3_ID,
             -1
         );
         triggerSender.mockClear();
@@ -655,10 +705,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
         await applyRange(container, '3', '7');
 
         expect(triggerSender.mock.calls).toEqual([
-            [
-                'set_variable_range',
-                { variableId: 'POINT::pressure::1', component: -1, min: 3, max: 7 },
-            ],
+            ['set_variable_range', { variableId: PRESSURE3_ID, component: -1, min: 3, max: 7 }],
         ]);
     });
 
@@ -697,7 +744,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
 
         // Magnitude moves to [3, 7]; component 0 stays at [2, 8].
         await frontend.setAppStateAsync(
-            deliveryColouringPartA(pressureRecord({ magnitudeRange: [3, 7] })),
+            deliveryColouringPartA(pressureRecord({ magnitudeRange: [3, 7], ranges: [[3, 7]] })),
             false
         );
 
@@ -785,7 +832,7 @@ describe('re-selection carries the node component only where it names an option'
                     },
                 ],
             ]);
-            expect(warningSpy).not.toHaveBeenCalledWith("invalid componentId: '0'");
+            expect(warningSpy).not.toHaveBeenCalledWith("invalid componentId: '-1'");
         } finally {
             warningSpy.mockRestore();
         }
