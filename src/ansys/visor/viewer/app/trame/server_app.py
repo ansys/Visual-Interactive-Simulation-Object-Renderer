@@ -14,6 +14,8 @@ from typing import Callable
 from pydantic import BaseModel
 from trame.app.core import Server
 from trame.decorators import TrameApp, trigger
+from trame_rca.schedulers import RcaImageRenderScheduler
+from trame_rca.view_adapter import RcaViewAdapter
 from trame_rca.widgets.rca import RemoteControlledArea
 
 from ansys.visor.viewer.app.trame.scene_trigger_app import (
@@ -97,18 +99,24 @@ class ServerApp(SceneTriggerApp):
         return RenderingMode.SERVER
 
     def _bind_stream(self) -> None:
-        """Build the view handler over the RCA window and bind the bridge to it; loop thread, server ready.
+        """Build the view handler over the RCA window with trame-rca's render on interaction off, and bind the bridge to it; loop thread, server ready.
 
-        The encoder is named because trame-rca ignores the fps and quality
-        arguments without one.
+        The scheduler and adapter are built as trame-rca's
+        ``create_view_handler`` builds them for an image encoder, which offers
+        no way to turn that render off; the RCA window requests a frame when an
+        interaction changes the view instead.
         """
-        view_handler = self._rca_area.create_view_handler(
+        scheduler = RcaImageRenderScheduler(
             self._rca_window,
-            encoder="jpeg",
             target_fps=30.0,
             interactive_quality=self.INTERACTIVE_QUALITY,
             still_quality=self.STILL_QUALITY,
+            rca_encoder="jpeg",
         )
+        view_handler = RcaViewAdapter(
+            self._rca_window, RCA_AREA_NAME, scheduler=scheduler, do_schedule_render_on_interaction=False
+        )
+        self._rca_area.add_view_handler(view_handler)
         self._rca_window.bind_pixel_scale(lambda: view_handler.scale_factor)
         self._bridge.bind(view_handler)
 

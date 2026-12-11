@@ -11,6 +11,13 @@ holds the lock, the window returns the last frame (or a background placeholder
 before the first), asks for a retry, and keeps the deferred size and events for
 the next frame that gets the lock.
 
+An interaction event is forwarded when it arrives if the lock is free, between
+two reads of the view parameters; the window asks for a frame only when they
+differ, or at the end of a gesture during which they did.  A frame that
+forwards queued events makes the same comparison, so a gesture's change is
+remembered whichever path forwarded it.  trame-rca's own
+render after every event is turned off, so a still click renders nothing.
+
 A forwarded batch that ends a gesture (a button release or a wheel step) has
 the renderer record and publish the pipeline camera, and record a dragged
 cross-section plane, once, in the same locked section, after the batch.
@@ -26,6 +33,7 @@ from trame_rca.rca.protocol import RemoteControlledAreaProtocol
 
 from ansys.visor.viewer.renderer.gl_context_lock import SceneLock
 from ansys.visor.viewer.renderer.streamed_protocols import INITIAL_WINDOW_SIZE, RcaRenderTarget
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 
 GESTURE_END_EVENT_TYPES: frozenset[str] = frozenset(
     {"LeftButtonRelease", "MiddleButtonRelease", "RightButtonRelease", "MouseWheel"}
@@ -44,10 +52,13 @@ class VisorRcaWindow:
     _renderer: RcaRenderTarget
     _vtk_lock: SceneLock
     _reschedule: Callable[[], None]
+    _request_frame: Callable[[], None]
+    _view_parameter_reader: ViewParameterReader
     _pending_size: tuple[int, int] | None
     _last_size: tuple[int, int]
     _pixel_scale_source: Callable[[], float] | None
     _pending_events: list[dict]
+    _gesture_changed: bool
     _last_frame: tuple[NDArray, int, int] | None
 
     def __init__(
@@ -56,16 +67,21 @@ class VisorRcaWindow:
         renderer: RcaRenderTarget,
         vtk_lock: SceneLock,
         reschedule: Callable[[], None],
+        request_frame: Callable[[], None],
+        view_parameter_reader: ViewParameterReader,
     ) -> None:
-        """All four required."""
+        """All six required."""
         self._capture = capture
         self._renderer = renderer
         self._vtk_lock = vtk_lock
         self._reschedule = reschedule
+        self._request_frame = request_frame
+        self._view_parameter_reader = view_parameter_reader
         self._pending_size = None
         self._last_size = INITIAL_WINDOW_SIZE
         self._pixel_scale_source = None
         self._pending_events = []
+        self._gesture_changed = False
         self._last_frame = None
 
     def bind_pixel_scale(self, source: Callable[[], float]) -> None:
@@ -89,7 +105,10 @@ class VisorRcaWindow:
                 return self._last_frame
             return self._placeholder()
         try:
-            self._apply_deferred()
+            if self._pending_events:
+                self._apply_deferred_and_compare()
+            else:
+                self._apply_deferred()
             frame = self._capture.img_cols_rows
             self._last_frame = frame
             return frame
@@ -102,8 +121,26 @@ class VisorRcaWindow:
         self._last_size = (width, height)
 
     def process_interaction_event(self, event: dict) -> None:
-        """Queue the event; every queued event is forwarded in order under the lock at the next frame."""
+        """Queue the event and, when the lock is free, forward the queue now and request a frame only when the view changed; when it is busy, ask for a retry frame, which forwards it."""
         self._pending_events.append(event)
+        if not self._vtk_lock.acquire(blocking=False):
+            self._reschedule()
+            return
+        try:
+            if self._apply_deferred_and_compare():
+                self._request_frame()
+        finally:
+            self._vtk_lock.release()
+
+    def _apply_deferred_and_compare(self) -> bool:
+        """Read the view parameters, apply deferred work, read them again; True when they differ, or at a gesture end after a changed batch; caller holds the lock."""
+        ends_gesture = any(event["type"] in GESTURE_END_EVENT_TYPES for event in self._pending_events)
+        before = self._view_parameter_reader.read()
+        self._apply_deferred()
+        changed = self._view_parameter_reader.read().differs_from(before)
+        needs_frame = changed or (ends_gesture and self._gesture_changed)
+        self._gesture_changed = (self._gesture_changed or changed) and not ends_gesture
+        return needs_frame
 
     def _apply_deferred(self) -> None:
         """Apply the last size, forward queued events in order, then record a gesture end once if any forwarded event ends one; caller holds the lock."""

@@ -20,6 +20,7 @@ from ansys.visor.viewer.renderer.gl_context_lock import GlContextLock
 from ansys.visor.viewer.renderer.server_renderer import ServerRenderer
 from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
 from ansys.visor.viewer.renderer.streamed_protocols import BACKGROUND_RGB
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 from ansys.visor.viewer.vtk.scene.base import VisorSceneBase
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ class VisorServerScene(VisorSceneBase):
         bridge: ServerLoopBridge,
         view_record_publisher: ViewRecordPublisher,
     ) -> None:
-        """Build the ServerRenderer, a GlContextLock over its window as the scene lock, and the RCA window over that lock."""
+        """Build the ServerRenderer, a GlContextLock over its window as the scene lock, and the RCA window over that lock, reading the renderer's camera and widget representations."""
         renderer = ServerRenderer(BACKGROUND_RGB[dark_mode], bridge, view_record_publisher)
         super().__init__(
             server,
@@ -55,6 +56,8 @@ class VisorServerScene(VisorSceneBase):
             renderer,
             self._vtk_lock,
             bridge.retry_frame,
+            bridge.request_frame,
+            ViewParameterReader(renderer.active_camera, renderer.widget_representations),
         )
 
     @property

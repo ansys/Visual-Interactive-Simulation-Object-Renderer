@@ -25,6 +25,7 @@ from ansys.visor.viewer.renderer.paraview_capture import ParaviewCapture
 from ansys.visor.viewer.renderer.paraview_renderer import ParaviewRenderer
 from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
 from ansys.visor.viewer.renderer.streamed_protocols import BACKGROUND_RGB
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 from ansys.visor.viewer.vtk.scene.base import VisorSceneBase
 
 if TYPE_CHECKING:
@@ -53,7 +54,7 @@ class VisorParaviewScene(VisorSceneBase):
         view_record_publisher: ViewRecordPublisher,
         session: ParaviewSession,
     ) -> None:
-        """Build the ParaviewRenderer over session, then the RCA window over its capture and this scene's lock."""
+        """Build the ParaviewRenderer over session, then the RCA window over its capture and this scene's lock, reading the session camera; no widgets yet."""
         self._key_counter = itertools.count()
         self._dataset_keys: dict[int, str] = {}
         renderer = ParaviewRenderer(session, BACKGROUND_RGB[dark_mode], bridge, view_record_publisher)
@@ -63,6 +64,8 @@ class VisorParaviewScene(VisorSceneBase):
             renderer,
             self._vtk_lock,
             bridge.retry_frame,
+            bridge.request_frame,
+            ViewParameterReader(session.active_camera, ()),
         )
 
     @property
