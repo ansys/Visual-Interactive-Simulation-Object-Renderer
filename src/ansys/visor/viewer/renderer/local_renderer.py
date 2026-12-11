@@ -10,11 +10,15 @@ object by re-serializing it into the state the wasm client fetches.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from trame_server import Server
 from trame_vtklocal.widgets.vtklocal import LocalView
 from vtkmodules.vtkCommonCore import vtkObject
+from vtkmodules.vtkCommonDataModel import vtkDataObject
 from vtkmodules.vtkRenderingCore import (
     vtkPropPicker,
+    vtkRenderer,
     vtkRenderWindow,
 )
 from vtkmodules.vtkSerializationManager import vtkObjectManager
@@ -29,9 +33,16 @@ from ansys.visor.viewer.models.runtime.vtk.renderer_annotation import (
     WasmWidgetHandles,
 )
 from ansys.visor.viewer.renderer.pipeline_renderer import VtkPipelineRenderer
+from ansys.visor.viewer.vtk.picking.locator_cache import LocatorCache
+from ansys.visor.viewer.vtk.picking.locator_picker import LocatorPicker
+from ansys.visor.viewer.vtk.picking.part_picker import IPartPicker
+from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
 from ansys.visor.viewer.vtk.widgets.visor_bounding_box import VisorBoundingBox
 from ansys.visor.viewer.vtk.widgets.visor_cross_section import VisorCrossSectionWidget
 from ansys.visor.viewer.vtk.widgets.visor_orientation import VisorOrientationWidget
+
+if TYPE_CHECKING:
+    from ansys.visor.viewer.vtk.scene_graph import VisorSceneGraphPartNode
 
 logger = VisorDefaultLogger(__name__)
 
@@ -45,10 +56,12 @@ class VisorLocalRenderer(VtkPipelineRenderer):
     _server: Server
     _local_view: LocalView
     _object_manager: vtkObjectManager
+    _locators: LocatorCache
 
     def __init__(self, server: Server):
         """Build the full local-mode VTK infrastructure and seed wasm state."""
         self._server = server
+        self._locators = LocatorCache(settings.pick_locator_budget_bytes)
         super().__init__()
 
         # Wasm state seeding: the ids and names the client reads to bind to
@@ -62,6 +75,35 @@ class VisorLocalRenderer(VtkPipelineRenderer):
         self._server.state["wasm_ref_name"] = self._local_view.ref_name
         self._server.state["perf_logging"] = settings.perf_logging
 
+
+    # ------------------------------------------------------------------
+    # Node lifecycle and pick locators
+    # ------------------------------------------------------------------
+
+    def register_node(self, node: "VisorSceneGraphPartNode", dataset: vtkDataObject) -> None:
+        """See :meth:`IRenderer.register_node`; a newly registered part is queued for a pick locator."""
+        if node.id in self._pipelines:
+            return
+        super().register_node(node, dataset)
+        self._locators.queue(node.id, self._pipelines[node.id].actor)
+
+    def deregister_node(self, node_id: int) -> None:
+        """See :meth:`IRenderer.deregister_node`; the part's pick locator is dropped."""
+        super().deregister_node(node_id)
+        self._locators.drop(node_id)
+
+    def build_next_locator(self) -> bool:
+        """Build the next queued part's pick locator, or skip it if it does not fit the budget; False when none was queued."""
+        return self._locators.build_next()
+
+    @property
+    def has_pending_locators(self) -> bool:
+        """True while a part waits for its pick locator."""
+        return self._locators.has_pending
+
+    def _view_picker(self, renderer: vtkRenderer) -> IPartPicker:
+        """The locator picker for a view renderer; parts without a fresh locator are picked as the reference picks them."""
+        return LocatorPicker(ReferencePicker(renderer, self._part_actors), self._locators)
 
     # ------------------------------------------------------------------
     # IRenderer: wire contract
