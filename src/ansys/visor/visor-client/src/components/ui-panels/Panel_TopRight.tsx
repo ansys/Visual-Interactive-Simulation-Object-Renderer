@@ -874,9 +874,9 @@ export const Panel_TopRight: FC<{
                 );
                 aggregateSelectionInfo.variableOptions.forEach((item) => {
                     const { id, metadata } = item;
-                    const { type, name, numComponents } = metadata;
+                    const { type, name, fullName, numComponents } = metadata;
                     const optionElem = document.createElement('option');
-                    optionElem.text = name;
+                    optionElem.text = fullName;
                     optionElem.value = id.toString();
                     optionElem.dataset.name = name;
                     optionElem.dataset.type = type;

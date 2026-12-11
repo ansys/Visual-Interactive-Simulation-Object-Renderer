@@ -237,7 +237,7 @@ function deliveryDifferingInEveryField() {
             opacity: 0.25,
             selected: true,
             diffuseRgb: [0.25, 0.5, 0.75],
-            colorVariable: { variableId: PRESSURE_ID, variableComponent: 0 },
+            colorVariable: { variableId: PRESSURE_ID, variableComponent: -1 },
         })
     );
 }
@@ -268,7 +268,7 @@ describe('delivered state is applied without sending', () => {
                     variableId: 'POINT::pressure::1',
                     variableType: 'POINT',
                     variableName: 'pressure',
-                    component: 0,
+                    component: -1,
                     min: 2,
                     max: 8,
                 },

@@ -8,6 +8,23 @@ import type VisorVariableState from './appstate/VisorVariableState.tsx';
  * The magnitude component uses an ID of `-1`. Individual array components
  * begin at `0`.
  */
+/**
+ * Normalizes a stored component id for range lookup and rendering.
+ *
+ * Scalars historically used magnitude (`-1`) in saved state; some deliveries
+ * used component `0`, which VTK treats as the same array column but uses a
+ * separate custom-range slot in the client.
+ */
+export function normalizeVariableComponent(
+    numComponents: number,
+    component: number
+): number {
+    if (numComponents === 1 && component === 0) {
+        return -1;
+    }
+    return component;
+}
+
 export type VisorVariableComponentMetadata = Readonly<{
     /** Numeric identifier used to select the component. */
     id: number;
@@ -42,7 +59,7 @@ export type VisorVariableInfo = Readonly<{
     /** Human-readable shape name, such as `"Scalar"` or `"Vector3"`. */
     shape: string;
 
-    /** Display name for variable selectors; the VTK array name. */
+    /** Display name for variable selectors; association, array name, and shape. */
     fullName: string;
 
     /** Number of components in the underlying data array. */
@@ -246,8 +263,7 @@ const DEFAULT_PER_COMPONENT_LABELS: Readonly<Record<number, readonly string[]>> 
     1: ['Magnitude'],
     2: ['X', 'Y'],
     3: ['X', 'Y', 'Z'],
-    4: ['X', 'Y', 'Z', 'W'],
-    /** Symmetric tensor (Voigt) component order when VTK does not name components. */
+    /** VTK symmetric tensor component order when VTK does not name components. */
     6: ['XX', 'YY', 'ZZ', 'XY', 'YZ', 'XZ'],
     9: ['XX', 'XY', 'XZ', 'YX', 'YY', 'YZ', 'ZX', 'ZY', 'ZZ'],
 };
@@ -256,7 +272,6 @@ const DEFAULT_SHAPES: Readonly<Record<number, string>> = {
     1: 'Scalar',
     2: 'Vector2',
     3: 'Vector3',
-    4: 'Vector4',
     6: 'SymmetricTensor6',
     9: 'Tensor9',
 };
@@ -288,8 +303,9 @@ function componentOptionsMatch(
 /**
  * Builds UI component options for a variable record.
  *
- * Only 3-component vectors expose a magnitude option; all other widths list
- * array components only. Labels prefer {@link VisorVariableState.componentLabels}.
+ * Scalars and 3-component vectors expose a magnitude option (`id` {@code -1}); all
+ * other widths list array components only. Labels prefer
+ * {@link VisorVariableState.componentLabels} from delivered records.
  */
 function buildComponentOptions(
     numComponents: number,
@@ -297,6 +313,12 @@ function buildComponentOptions(
 ): VisorVariableComponentMetadata[] {
     const fallback = fallbackPerComponentLabels(numComponents);
     const options: VisorVariableComponentMetadata[] = [];
+
+    if (numComponents === 1) {
+        const fromData = componentLabelsFromData?.[0]?.trim();
+        const name = fromData ? fromData : (fallback[0] ?? 'Magnitude');
+        return [{ id: -1, name }];
+    }
 
     if (numComponents === 3) {
         options.push({ id: -1, name: 'Magnitude' });
@@ -432,7 +454,7 @@ export function getVariableManager(): VisorVariableManager {
             type,
             name,
             shape,
-            fullName: name,
+            fullName: `${type} - ${name} (${shape})`,
             numComponents,
             componentOptions,
             getRangeInfo: (component: number | null | undefined) =>

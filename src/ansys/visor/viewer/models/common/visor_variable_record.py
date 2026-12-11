@@ -68,7 +68,6 @@ class VisorVariableRecord(BaseModel):
             num_components=self.num_components,
             magnitude_range=self.magnitude_range,
             ranges=list(self.ranges),
-            component_labels=list(self.component_labels),
         )
 
     def range_for(self, component: int) -> Range | None:

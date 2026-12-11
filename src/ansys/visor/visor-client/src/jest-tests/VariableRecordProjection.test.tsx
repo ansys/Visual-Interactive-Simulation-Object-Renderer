@@ -565,7 +565,7 @@ function deliveryColouringPartA(record: Record<string, unknown>) {
                     partStates: {
                         '1': {
                             id: '1',
-                            colorVariable: { variableId: PRESSURE_ID, variableComponent: 0 },
+                            colorVariable: { variableId: PRESSURE_ID, variableComponent: -1 },
                         },
                     },
                 },
@@ -602,6 +602,23 @@ describe('the legend follows a delivery with no selection change', () => {
 
         expect(legendRow(container, 'Min').input.value).toBe('3');
         expect(legendRow(container, 'Max').input.value).toBe('7');
+    });
+
+    test('scalar load_state uses the magnitude slot when the part still stores component 0', async () => {
+        const { frontend, container } = await mountOnDeliveredRecord(
+            pressureRecord({
+                magnitudeRange: [3, 7],
+                ranges: [[2, 8]],
+            }),
+            PRESSURE_ID,
+            0
+        );
+
+        expect(legendRow(container, 'Min').input.value).toBe('3');
+        expect(legendRow(container, 'Max').input.value).toBe('7');
+
+        const part = frontend.sceneGraph.descendantActorNodesOrSelfDictionary[PART_A_ID];
+        expect(part.variableComponent).toBe(-1);
     });
 
     test('reset shows the delivered default range', async () => {
@@ -812,13 +829,13 @@ describe('re-selection carries the node component only where it names an option'
                         variableId: 'POINT::pressure::1',
                         variableType: 'POINT',
                         variableName: 'pressure',
-                        component: 0,
+                        component: -1,
                         min: 2,
                         max: 8,
                     },
                 ],
             ]);
-            expect(warningSpy).not.toHaveBeenCalledWith("invalid componentId: '0'");
+            expect(warningSpy).not.toHaveBeenCalledWith("invalid componentId: '-1'");
         } finally {
             warningSpy.mockRestore();
         }

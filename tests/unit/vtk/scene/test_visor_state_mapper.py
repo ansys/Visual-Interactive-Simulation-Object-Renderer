@@ -180,7 +180,6 @@ def test_runtime_to_persisted_projects_records_onto_the_persisted_entry():
         "numComponents": 1,
         "magnitudeRange": (2.0, 3.0),
         "ranges": [(2.0, 3.0)],
-        "componentLabels": [],
     }
 
 

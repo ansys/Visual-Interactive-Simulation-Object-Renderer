@@ -1,5 +1,17 @@
 import VisorVariableState from '../state/appstate/VisorVariableState.tsx';
-import { getVariableManager, VisorVariableInfo } from '../state/VisorVariableManager.tsx';
+import {
+    getVariableManager,
+    normalizeVariableComponent,
+    VisorVariableInfo,
+} from '../state/VisorVariableManager.tsx';
+
+describe('normalizeVariableComponent', () => {
+    test('maps scalar component 0 to magnitude -1', () => {
+        expect(normalizeVariableComponent(1, 0)).toBe(-1);
+        expect(normalizeVariableComponent(1, -1)).toBe(-1);
+        expect(normalizeVariableComponent(3, 0)).toBe(0);
+    });
+});
 
 describe('getVariableManager', () => {
     describe('manager lifecycle', () => {
@@ -80,11 +92,11 @@ describe('getVariableManager', () => {
             expect(variable.type).toBe('POINT');
             expect(variable.name).toBe('temperature');
             expect(variable.shape).toBe('Scalar');
-            expect(variable.fullName).toBe('temperature');
+            expect(variable.fullName).toBe('POINT - temperature (Scalar)');
             expect(variable.numComponents).toBe(1);
             expect(variable.componentOptions).toEqual([
                 {
-                    id: 0,
+                    id: -1,
                     name: 'Magnitude',
                 },
             ]);
@@ -135,12 +147,12 @@ describe('getVariableManager', () => {
                 ranges,
             });
 
-            expect(variable.shape).toBe('Vector4');
+            expect(variable.shape).toBe('Field4');
             expect(variable.componentOptions).toEqual([
-                { id: 0, name: 'X' },
-                { id: 1, name: 'Y' },
-                { id: 2, name: 'Z' },
-                { id: 3, name: 'W' },
+                { id: 0, name: '0' },
+                { id: 1, name: '1' },
+                { id: 2, name: '2' },
+                { id: 3, name: '3' },
             ]);
         });
 

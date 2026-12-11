@@ -72,7 +72,6 @@ def test_to_variable_state_projects_identity_and_the_effective_ranges():
         "numComponents": 1,
         "magnitudeRange": (0.5, 6.5),
         "ranges": [(0.5, 6.5)],
-        "componentLabels": [],
     }
 
 
