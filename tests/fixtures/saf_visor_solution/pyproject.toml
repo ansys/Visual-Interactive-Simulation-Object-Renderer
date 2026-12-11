@@ -10,6 +10,9 @@ requires-python = ">=3.11,<3.15"
 dependencies = [
     "ansys-saf-sdk[core-dash]",
     "requests>=2.32,<3",
+    # ansys-saf-glow-engine (2.5.0 and 2.6.0) imports opentelemetry.sdk._logs._internal, which 1.46 removed.
+    # Drop this cap once a GLOW release supports opentelemetry-sdk 1.46+.
+    "opentelemetry-sdk<1.46",
 ]
 
 [project.optional-dependencies]

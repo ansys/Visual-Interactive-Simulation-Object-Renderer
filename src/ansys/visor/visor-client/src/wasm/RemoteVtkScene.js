@@ -1,9 +1,13 @@
 import { VtkWASMHandler } from '@kitware/vtk-wasm/remote';
+import { BlobEviction } from './BlobEviction';
 import { CanvasPixelSize } from './CanvasPixelSize';
 import { SerialUpdateQueue } from './SerialUpdateQueue';
 import TrameInterface from './TrameInterface.js';
 import VtkScene from './VtkScene.js';
 import { VtkWasmPerfCounter } from './VtkWasmPerfCounters.js';
+
+/** Bytes of cached blob memory kept after each update, not counting blobs the scene is using. */
+const BLOB_CACHE_BUDGET_BYTES = 100000000;
 
 /**
  * @typedef {string|number|boolean|null|Object|{observe:()=>number}|Record<string,FrontendVtkObject|(()=>Promise<FrontendVtkObject>)>} FrontendVtkObject
@@ -90,11 +94,13 @@ export default class RemoteVtkScene {
      * @param {boolean} perfLogging
      * @return {{
      * wasmHandler: VtkWASMHandler|any|Object|Record<string,any>,
-     * vtkWasmPerfCounter: ?VtkWasmPerfCounter
+     * vtkWasmPerfCounter: ?VtkWasmPerfCounter,
+     * blobEviction: BlobEviction
      * }}
      */
     static #getWasmHandlerAsync = async (trameSession, wasmUrl, perfLogging) => {
         const wasmHandler = new VtkWASMHandler();
+        const blobEviction = new BlobEviction(BLOB_CACHE_BUDGET_BYTES);
 
         /** @type {?VtkWasmPerfCounter} */
         let vtkWasmPerfCounter = null;
@@ -120,6 +126,7 @@ export default class RemoteVtkScene {
             const t0 = perfLogging ? performance.now() : 0;
             const res = await trameSession.call('vtklocal.get.status', [vtkId]);
             vtkWasmPerfCounter?.logStatusFetch(vtkId, performance.now() - t0);
+            blobEviction.recordInUse(vtkId, res.hashes);
             return res;
         }
 
@@ -139,7 +146,7 @@ export default class RemoteVtkScene {
             },
         });
         this.#reserveBrowserIdRange(wasmHandler);
-        return { wasmHandler, vtkWasmPerfCounter };
+        return { wasmHandler, vtkWasmPerfCounter, blobEviction };
     };
 
     /**
@@ -206,7 +213,7 @@ export default class RemoteVtkScene {
         const rendererId = wasmIds.rendererId;
         const renderWindowId = wasmIds.renderWindowId;
         const perfLogging = trameInterface.getState('perf_logging') === true;
-        const { wasmHandler, vtkWasmPerfCounter } = await this.#getWasmHandlerAsync(
+        const { wasmHandler, vtkWasmPerfCounter, blobEviction } = await this.#getWasmHandlerAsync(
             trameInterface.session,
             wasmUrl,
             perfLogging
@@ -235,6 +242,7 @@ export default class RemoteVtkScene {
         instance.#wasmHandler = wasmHandler;
         instance.#trameInterface = trameInterface;
         instance.#perfCounter = vtkWasmPerfCounter;
+        instance.#blobEviction = blobEviction;
         instance.canvasDiv = canvasDiv;
         instance.canvas = canvas;
         instance.rendererId = rendererId;
@@ -289,8 +297,8 @@ export default class RemoteVtkScene {
      * @return {void}
      */
     #checkMemory = () => {
-        const cacheSize = 100000000;
-        this.#wasmHandler.freeMemory(cacheSize);
+        // Stands in for wasmHandler.freeMemory until vtk-wasm is 3.0.3 or later; see BlobEviction.
+        this.#blobEviction.evict(this.#wasmHandler);
     };
     /**
      * @param {Record<string,Record<string,string>>} definition
@@ -328,6 +336,8 @@ export default class RemoteVtkScene {
     #trameInterface;
     /**@type{?VtkWasmPerfCounter}*/
     #perfCounter = null;
+    /**@type{BlobEviction}*/
+    #blobEviction;
     /**@type{HTMLCanvasElement}*/
     canvas;
     /**@type{HTMLDivElement}*/
@@ -443,12 +453,22 @@ export default class RemoteVtkScene {
         }
     };
     /**
+     * Call every data-updated listener once.
+     * @return {void}
+     */
+    #fireDataUpdated = () => {
+        for (const callback of this.#dataUpdatedListeners) {
+            callback();
+        }
+    };
+    /**
      * Serial queue every server update runs through.
      * @type{SerialUpdateQueue}
      */
     #updates = new SerialUpdateQueue(
         (bindCanvas) => this.#applyUpdateAsync(bindCanvas),
-        () => this.#fireServerUpdated()
+        () => this.#fireServerUpdated(),
+        () => this.#fireDataUpdated()
     );
     /**
      * @param {string} name
@@ -486,21 +506,14 @@ export default class RemoteVtkScene {
     ////////////////////////////////////////////////////////////////////////////////////////
 
     /**@type{Map<Function,()=>void>}*/
-    #userObserverRemovers = new Map();
-    /**@type{Map<Function,()=>void>}*/
     #serverUpdatedListeners = new Map();
     /**@type{Map<Function,(payload:any)=>void>}*/
     #setStateListeners = new Map();
     /**
-     * @return {void}
+     * Never emptied, so a data update arriving during a rebuild still reaches its listener.
+     * @type{(()=>void)[]}
      */
-    clearObserversAndEventListeners = () => {
-        for (const remover of this.#userObserverRemovers.values()) {
-            remover();
-        }
-        this.#serverUpdatedListeners.clear();
-        this.#setStateListeners.clear();
-    };
+    #dataUpdatedListeners = [];
     /**
      * @param {()=>void} handler
      * @return {()=>void}
@@ -518,5 +531,13 @@ export default class RemoteVtkScene {
         const remover = () => this.#setStateListeners.delete(remover);
         this.#setStateListeners.set(remover, handler);
         return remover;
+    };
+    /**
+     * Register a listener fired after a fulfilled data-only (dataOnly=true) update.
+     * @param {()=>void} listener
+     * @return {void}
+     */
+    addDataUpdatedListener = (listener) => {
+        this.#dataUpdatedListeners.push(listener);
     };
 }

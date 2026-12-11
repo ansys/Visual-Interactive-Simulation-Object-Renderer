@@ -17,7 +17,7 @@ test_local_scene.py, exercised through the concrete VisorLocalScene subclass.
 """
 import json
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from vtkmodules.vtkCommonCore import vtkFloatArray
@@ -39,6 +39,10 @@ from ansys.visor.viewer.models.runtime.dataset.runtime_dataset_state import (
     VariableReference,
 )
 from ansys.visor.viewer.models.runtime.picking.geometry_pick import VertexPick
+from ansys.visor.viewer.models.runtime.requests.part_batch_payloads import (
+    PartSelection,
+    PartVisibility,
+)
 from ansys.visor.viewer.models.runtime.scene.runtime_app_state import RuntimeAppState
 from ansys.visor.viewer.models.runtime.scene.runtime_scene_state import RuntimeSceneState
 from ansys.visor.viewer.models.runtime.scene.runtime_ui_state import RuntimeUIState
@@ -437,6 +441,124 @@ def test_set_part_selected_flushes_under_the_lock_after_the_apply(scene, pipelin
     # assert record["depth"] >= 1
     # assert record["value"] == pytest.approx(0.5)
     assert scene._vtk_lock.enter_count == scene._vtk_lock.exit_count
+
+
+# ===========================================================================
+# set_parts_selected / set_parts_visibility -- the batched forms
+#
+# A batch is applied in one critical section, so the server presents it in
+# one frame rather than one frame per part.
+# ===========================================================================
+
+def _own_both_parts(registry):
+    """Let the registry's one dataset own NODE_ID and SECOND_NODE_ID."""
+    registry.datasets = {1: _make_part_dataset(1, [NODE_ID, SECOND_NODE_ID])}
+
+
+def test_set_parts_selected_writes_and_applies_every_part_and_skips_an_unknown_id(
+    scene, registry, pipeline, second_pipeline
+):
+    """Both known parts are selected in the record and on the actor; the unknown id is skipped."""
+    _own_both_parts(registry)
+
+    with patch("ansys.visor.viewer.vtk.scene.base.logger") as mock_logger:
+        scene.set_parts_selected(
+            [
+                PartSelection(node_id=NODE_ID, selected=True),
+                PartSelection(node_id=UNKNOWN_NODE_ID, selected=True),
+                PartSelection(node_id=SECOND_NODE_ID, selected=True),
+            ]
+        )
+
+    assert registry.get_part_state(NODE_ID).selected is True
+    assert registry.get_part_state(SECOND_NODE_ID).selected is True
+    assert registry.get_part_state(UNKNOWN_NODE_ID) is None
+    assert pipeline.actor.GetProperty().GetAmbient() == pytest.approx(0.5)
+    assert second_pipeline.actor.GetProperty().GetAmbient() == pytest.approx(0.5)
+    assert mock_logger.debug.call_count == 1
+
+
+def test_set_parts_selected_applies_the_whole_batch_in_one_lock_section(
+    scene, registry, pipeline, second_pipeline
+):
+    """The lock is entered once for the batch, and every apply runs while it is held."""
+    _own_both_parts(registry)
+    scene._vtk_lock = _LockSpy()
+    depths = []
+    real_apply = scene._renderer.apply_selected
+    scene._renderer.apply_selected = lambda node_id, selected, rgb: (
+        depths.append(scene._vtk_lock.depth), real_apply(node_id, selected, rgb)
+    )[1]
+
+    scene.set_parts_selected(
+        [
+            PartSelection(node_id=NODE_ID, selected=True),
+            PartSelection(node_id=SECOND_NODE_ID, selected=True),
+        ]
+    )
+
+    assert depths == [1, 1]
+    assert scene._vtk_lock.enter_count == 1
+    assert scene._vtk_lock.exit_count == 1
+
+
+def test_set_parts_visibility_writes_and_applies_every_part(
+    scene, registry, pipeline, second_pipeline
+):
+    """Both parts are hidden in the record and on the actor."""
+    _own_both_parts(registry)
+
+    scene.set_parts_visibility(
+        [
+            PartVisibility(node_id=NODE_ID, visible=False),
+            PartVisibility(node_id=SECOND_NODE_ID, visible=False),
+        ]
+    )
+
+    assert registry.get_part_state(NODE_ID).visible is False
+    assert registry.get_part_state(SECOND_NODE_ID).visible is False
+    assert pipeline.actor.GetVisibility() == 0
+    assert second_pipeline.actor.GetVisibility() == 0
+
+
+def test_set_parts_visibility_fans_out_once_after_every_apply(
+    scene, registry, pipeline, second_pipeline
+):
+    """The widget fan-out runs once, after the last part is applied."""
+    _own_both_parts(registry)
+    order = []
+    scene._renderer.update_bounds = lambda bounds: order.append("update_bounds")
+    scene._renderer.update_actor_count = lambda count: order.append("update_actor_count")
+    real_apply = scene._renderer.apply_visibility
+    scene._renderer.apply_visibility = lambda node_id, visible: (
+        order.append("apply_visibility"), real_apply(node_id, visible)
+    )[1]
+
+    scene.set_parts_visibility(
+        [
+            PartVisibility(node_id=NODE_ID, visible=False),
+            PartVisibility(node_id=SECOND_NODE_ID, visible=False),
+        ]
+    )
+
+    assert order == [
+        "apply_visibility",
+        "apply_visibility",
+        "update_bounds",
+        "update_actor_count",
+    ]
+
+
+def test_set_parts_visibility_with_only_unknown_ids_does_not_fan_out(scene):
+    """A batch in which no part resolves refreshes no widget."""
+    calls = []
+    scene._renderer.update_bounds = lambda bounds: calls.append("update_bounds")
+    scene._renderer.update_actor_count = lambda count: calls.append("update_actor_count")
+
+    with patch("ansys.visor.viewer.vtk.scene.base.logger"):
+        scene.set_parts_visibility([PartVisibility(node_id=UNKNOWN_NODE_ID, visible=False)])
+
+    assert calls == []
 
 
 # ===========================================================================
@@ -877,6 +999,22 @@ def test_clear_holds_the_lock(mocked_scene):
 
     assert observed["depth"] >= 1
     assert mocked_scene._vtk_lock.enter_count == mocked_scene._vtk_lock.exit_count
+
+
+def test_clear_resets_the_cross_section_plane(mocked_scene):
+    """clear() discards the renderer's plane record, so the next populate seeds a default."""
+    mocked_scene.clear()
+
+    mocked_scene._renderer.reset_cross_section_plane.assert_called_once_with()
+
+
+def test_clear_resets_the_cross_section_plane_under_the_lock(mocked_scene):
+    """The plane reset runs with the lock held."""
+    observed = _depth_probe(mocked_scene, mocked_scene._renderer, "reset_cross_section_plane")
+
+    mocked_scene.clear()
+
+    assert observed["depth"] >= 1
 
 
 def test_add_dataset_holds_the_lock(mocked_scene):
@@ -3541,6 +3679,112 @@ def test_rebuild_keeps_a_custom_range_on_a_colored_part(scene, registry, pipelin
     assert pipeline.mapper.GetScalarRange() == pytest.approx((3.25, 6.75))
 
 
+def _update_pressure_to_wider(scene, registry):
+    """update_variables_for_dataset so NODE_ID's "pressure" carries wider values at the same width."""
+    scene._scene_graph = MagicMock(name="scene_graph")
+
+    def _update_variables(dataset_id, variables):
+        _seed_part_variables(registry, [_wider_pressure_variable()])
+
+    with patch.object(registry, "update_variables", side_effect=_update_variables):
+        scene.update_variables_for_dataset(1, [])
+
+
+# A part coloured at the default follows the widened default across an update;
+# one coloured at a custom component range keeps it.  Magnitude was never
+# edited in either case, so it follows its default in both.
+_UPDATE_RANGE_CASES = [
+    pytest.param(None, (-5.0, 30.0), id="no_custom"),
+    pytest.param((3.25, 6.75), (3.25, 6.75), id="custom"),
+]
+
+
+@pytest.mark.parametrize("custom_range,expected_range", _UPDATE_RANGE_CASES)
+def test_update_follows_an_unedited_range_and_keeps_a_custom_one(
+        scene, registry, pipeline, custom_range, expected_range
+):
+    """Store half: an unedited slot follows the new default, a custom slot is kept, and the defaults follow."""
+    _color_part_by_pressure_component(scene, registry)
+    if custom_range is not None:
+        scene.set_variable_range(VARIABLE_ID, 0, *custom_range)
+
+    _update_pressure_to_wider(scene, registry)
+
+    record = scene._variable_records.variables[VARIABLE_ID]
+    assert record.ranges == [expected_range]
+    assert record.magnitude_range == (0.0, 60.0)
+    assert record.default_ranges == [(-5.0, 30.0)]
+    assert record.default_magnitude_range == (0.0, 60.0)
+
+
+def test_update_reapplies_the_new_default_to_a_part_at_default(scene, registry, pipeline):
+    """Apply half: a part coloured at the default follows the widened default, re-serialized under the lock.
+
+    Nothing is pushed by the rebuild itself; the update's data-only render carries it.
+    """
+    _color_part_by_pressure_component(scene, registry)
+    scene._vtk_lock = _LockSpy()
+    serialized = _record_mapper_serializations(
+        scene, pipeline.mapper, lambda: tuple(pipeline.mapper.GetScalarRange())
+    )
+    scene._push_runtime_state = MagicMock(name="push_runtime_state")
+
+    _update_pressure_to_wider(scene, registry)
+
+    assert pipeline.mapper.GetScalarRange() == pytest.approx((-5.0, 30.0))
+    assert len(serialized) == 1
+    object_id, depth, served_range = serialized[0]
+    assert object_id == 8150003
+    assert depth >= 1
+    assert served_range == pytest.approx((-5.0, 30.0))
+    scene._push_runtime_state.assert_not_called()
+
+
+def test_update_leaves_a_custom_range_part_mapper_alone(scene, registry, pipeline):
+    """Apply half: a part at a custom range keeps it and its mapper is not re-serialized."""
+    _color_part_by_pressure_component(scene, registry)
+    scene.set_variable_range(VARIABLE_ID, 0, 3.25, 6.75)
+    scene._vtk_lock = _LockSpy()
+    serialized = _record_mapper_serializations(
+        scene, pipeline.mapper, lambda: tuple(pipeline.mapper.GetScalarRange())
+    )
+
+    _update_pressure_to_wider(scene, registry)
+
+    assert pipeline.mapper.GetScalarRange() == pytest.approx((3.25, 6.75))
+    assert serialized == []
+
+
+def test_update_pushes_to_the_client_as_data_only(scene, registry, pipeline):
+    """update_variables_for_dataset pushes with dataOnly=True, so the wasm frontend is not rebuilt."""
+    _seed_part_variables(registry, [_pressure_variable()])
+    scene._rebuild_variable_records_from_registry()
+    scene._renderer._local_view.update.reset_mock()
+
+    _update_pressure_to_wider(scene, registry)
+
+    assert scene._renderer._local_view.update.call_args_list == [call(dataOnly=True)]
+
+
+def test_get_variable_records_json_serves_the_held_records_by_alias(records_scene):
+    """The records trigger's payload is the held records, keyed by identifier, dumped by alias."""
+    _seed_records(records_scene, _pressure_record())
+
+    assert json.loads(records_scene.get_variable_records_json()) == {
+        "POINT::pressure::1": {
+            "id": "POINT::pressure::1",
+            "arrayName": "pressure",
+            "type": "POINT",
+            "numComponents": 1,
+            "partIds": [7],
+            "defaultMagnitudeRange": [0.0, 49.0],
+            "defaultRanges": [[10.0, 20.0]],
+            "magnitudeRange": [0.0, 49.0],
+            "ranges": [[10.0, 20.0]],
+        }
+    }
+
+
 def test_load_overlays_the_file_range_before_the_part_restore(scene, registry):
     """#14: the file's range is held after load.
 
@@ -3762,4 +4006,16 @@ def test_add_dataset_without_metadata_leaves_the_record_applied(add_scene, array
     assert prop.GetDiffuse() == pytest.approx(1.0)
     assert prop.GetAmbient() == pytest.approx(0.0)
     assert prop.GetDiffuseColor() == pytest.approx((0.8, 0.8, 0.8))
+
+
+def test_check_dataset_accepts_platform_width_arrays_on_base():
+    """The base check, used by the SERVER and PARAVIEW scenes, accepts a vtkIdTypeArray dataset."""
+    from vtkmodules.vtkCommonCore import vtkIdTypeArray
+
+    dataset = vtkPolyData()
+    ids = vtkIdTypeArray()
+    ids.SetName("GlobalNodeId")
+    dataset.GetPointData().AddArray(ids)
+
+    assert VisorSceneBase.check_dataset(MagicMock(), dataset) is None
 

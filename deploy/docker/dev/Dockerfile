@@ -7,6 +7,7 @@ WORKDIR /app
 # - Running frontend build tools (nodejs, npm for React/TypeScript build)
 # - Enabling headless GUI support (xvfb for tests or rendering that require a display)
 # - System and network utilities (procps, psutils, net-tools, iproute2 for debugging & monitoring)
+# - libatomic1, which Playwright's bundled Node driver needs
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     libx11-6 \
@@ -20,6 +21,7 @@ RUN apt-get update && \
     net-tools \
     iproute2 \
     curl \
+    libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Set up Xvfb for headless GUI support.
