@@ -9,6 +9,146 @@ This document contains the release notes for the project.
 
 .. towncrier release notes start
 
+`1.2.0 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/releases/tag/v1.2.0>`_ - December 11, 2026
+=========================================================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Added
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Reuse the rendering-mode probe connection in client mode
+          - `#203 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/203>`_
+
+        * - Pick and highlight geometry through the server in client mode
+          - `#204 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/204>`_
+
+        * - Apply server-side part picking in client mode
+          - `#210 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/210>`_
+
+        * - Remote rendering 5.2a - ParaView backend support
+          - `#223 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/223>`_
+
+        * - Remote rendering 5.2b - Render mult-part datasets with per-part color and selection in ParaView mode
+          - `#225 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/225>`_
+
+        * - Remote rendering 5.2c - Wire ParaView mode in VISOR
+          - `#226 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/226>`_
+
+        * - Remote rendering 5.2d - Batch visibility and selection requests from client
+          - `#227 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/227>`_
+
+        * - Tint selected PARAVIEW parts instead of wireframe
+          - `#264 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/264>`_
+
+        * - Pick SERVER parts with one hardware-selector actor pass
+          - `#274 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/274>`_
+
+        * - Pick SERVER geometry with GPU cell candidates verified by exact rays
+          - `#275 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/275>`_
+
+        * - Pick CLIENT parts through per-part cell locators instead of the whole-part prefilter
+          - `#276 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/276>`_
+
+        * - Optimize picking in CLIENT mode for fallback picks
+          - `#278 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/278>`_
+
+        * - Multi comp support
+          - `#298 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/298>`_
+
+
+  .. tab-item:: Fixed
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Add GL context lock for server mode
+          - `#221 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/221>`_
+
+        * - Dash doc
+          - `#222 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/222>`_
+
+        * - Update_variables no longer rebuilds the frontend and add sim example notebook
+          - `#237 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/237>`_
+
+        * - Fix cross section position for apis that clear the scene
+          - `#239 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/239>`_
+
+        * - Display vtkIdTypeArray/long array variables correctly in client mode
+          - `#262 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/262>`_
+
+        * - In CLIENT mode keep in-use blobs in the wasm cache so updates stop re-downloading the scene
+          - `#265 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/265>`_
+
+        * - Pick the exact part and cell under the cursor, with a nearby search on a miss
+          - `#271 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/271>`_
+
+        * - Ignore stale geometry pick results so only the latest click is highlighted
+          - `#272 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/272>`_
+
+        * - Fix SAF smoke test by capping opentelemetry less than 1.46
+          - `#281 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/281>`_
+
+        * - Add dependency to dev Dockerfile for running tests
+          - `#290 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/290>`_
+
+        * - Update_variables now uses recomputed global variable ranges
+          - `#293 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/293>`_
+
+        * - Update pytest version for saf test after dependency update
+          - `#312 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/312>`_
+
+
+  .. tab-item:: Documentation
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Add supported platforms, update known limitations, and clean up stale link
+          - `#294 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/294>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v1.1.0
+          - `#215 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/215>`_
+
+        * - Bump version to 1.2.dev0
+          - `#216 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/216>`_
+
+        * - Move streamed-render protocols out of server_renderer
+          - `#232 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/232>`_
+
+        * - Bump uvicorn version for compatibility with ansys-saf-sdk with core-mcp
+          - `#249 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/249>`_
+
+        * - Add Laura to codeowners file and toml file
+          - `#258 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/258>`_
+
+        * - Add vsama98 to codeowners
+          - `#283 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/283>`_
+
+
+  .. tab-item:: Test
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Test/saf_visor_smoke_v2
+          - `#206 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/pull/206>`_
+
+
 `1.1.0 <https://github.com/ansys/Visual-Interactive-Simulation-Object-Renderer/releases/tag/v1.1.0>`_ - November 09, 2026
 =========================================================================================================================
 
