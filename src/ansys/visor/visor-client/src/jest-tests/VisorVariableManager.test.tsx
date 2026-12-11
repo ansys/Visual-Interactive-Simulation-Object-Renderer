@@ -1,17 +1,5 @@
 import VisorVariableState from '../state/appstate/VisorVariableState.tsx';
-import {
-    getVariableManager,
-    normalizeVariableComponent,
-    VisorVariableInfo,
-} from '../state/VisorVariableManager.tsx';
-
-describe('normalizeVariableComponent', () => {
-    test('maps scalar component 0 to magnitude -1', () => {
-        expect(normalizeVariableComponent(1, 0)).toBe(-1);
-        expect(normalizeVariableComponent(1, -1)).toBe(-1);
-        expect(normalizeVariableComponent(3, 0)).toBe(0);
-    });
-});
+import { getVariableManager, VisorVariableInfo } from '../state/VisorVariableManager.tsx';
 
 describe('getVariableManager', () => {
     describe('manager lifecycle', () => {

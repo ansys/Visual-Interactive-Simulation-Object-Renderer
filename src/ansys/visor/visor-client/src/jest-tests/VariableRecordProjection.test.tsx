@@ -604,23 +604,6 @@ describe('the legend follows a delivery with no selection change', () => {
         expect(legendRow(container, 'Max').input.value).toBe('7');
     });
 
-    test('scalar load_state uses the magnitude slot when the part still stores component 0', async () => {
-        const { frontend, container } = await mountOnDeliveredRecord(
-            pressureRecord({
-                magnitudeRange: [3, 7],
-                ranges: [[2, 8]],
-            }),
-            PRESSURE_ID,
-            0
-        );
-
-        expect(legendRow(container, 'Min').input.value).toBe('3');
-        expect(legendRow(container, 'Max').input.value).toBe('7');
-
-        const part = frontend.sceneGraph.descendantActorNodesOrSelfDictionary[PART_A_ID];
-        expect(part.variableComponent).toBe(-1);
-    });
-
     test('reset shows the delivered default range', async () => {
         const { frontend, container } = await mountOnDeliveredRecord(
             pressureRecord(),
@@ -759,7 +742,7 @@ describe('the range trigger is sent for an edit and never for a delivery', () =>
     test('a delivered range differing from the last edit reaches a part already coloured by that slot', async () => {
         const { frontend, renderer, triggerSender } = makeFrontend();
         await frontend.setAppStateAsync(deliveryColouringPartA(pressureRecord()), false);
-        await frontend.setVariableRangeAsync(PRESSURE_ID, 0, 3, 7);
+        await frontend.setVariableRangeAsync(PRESSURE_ID, -1, 3, 7);
         renderer.setScalarRangeAsync.mockClear();
         renderer.sendPartColorVariableAsync.mockClear();
         triggerSender.mockClear();

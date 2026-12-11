@@ -8,23 +8,6 @@ import type VisorVariableState from './appstate/VisorVariableState.tsx';
  * The magnitude component uses an ID of `-1`. Individual array components
  * begin at `0`.
  */
-/**
- * Normalizes a stored component id for range lookup and rendering.
- *
- * Scalars historically used magnitude (`-1`) in saved state; some deliveries
- * used component `0`, which VTK treats as the same array column but uses a
- * separate custom-range slot in the client.
- */
-export function normalizeVariableComponent(
-    numComponents: number,
-    component: number
-): number {
-    if (numComponents === 1 && component === 0) {
-        return -1;
-    }
-    return component;
-}
-
 export type VisorVariableComponentMetadata = Readonly<{
     /** Numeric identifier used to select the component. */
     id: number;

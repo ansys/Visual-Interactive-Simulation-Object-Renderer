@@ -1,7 +1,6 @@
 import VisorColor from '../utils/VisorColor.tsx';
 import {
     getVariableManager,
-    normalizeVariableComponent,
     VisorVariableCollection,
     VisorVariableManager,
 } from './VisorVariableManager.tsx';
@@ -322,18 +321,11 @@ export const CreateVisorSceneGraph = (() => {
                     return true;
                 }
                 const id = reference.variableId;
-                const variable = variableCollection.getVariable(id);
-                const component =
-                    variable == null
-                        ? reference.variableComponent
-                        : normalizeVariableComponent(
-                              variable.numComponents,
-                              reference.variableComponent
-                          );
+                const component = reference.variableComponent;
                 if (_variableId === id && _variableComponent === component) {
                     // Already coloured by this slot: only a held range that
                     // differs from the one last applied reaches the actor.
-                    const held = variable?.getRangeInfo(component);
+                    const held = variableCollection.getVariable(id)?.getRangeInfo(component);
                     if (held == null) {
                         if (variableCollection.getVariable(id) == null) {
                             warnVariableNotHeld(id);
@@ -346,11 +338,12 @@ export const CreateVisorSceneGraph = (() => {
                     }
                     return false;
                 }
+                const variable = variableCollection.getVariable(id);
                 if (variable == null) {
                     // The reference is held so the node reports what was
                     // delivered; the part keeps whatever the scene shows.
                     _variableId = id;
-                    _variableComponent = reference.variableComponent;
+                    _variableComponent = component;
                     warnVariableNotHeld(id);
                     return false;
                 }

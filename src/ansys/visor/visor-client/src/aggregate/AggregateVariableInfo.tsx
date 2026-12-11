@@ -1,8 +1,5 @@
 import { VisorSceneNodeExtended } from '../state/VisorSceneGraph.tsx';
-import {
-    normalizeVariableComponent,
-    VisorVariableInfo,
-} from '../state/VisorVariableManager.tsx';
+import { VisorVariableInfo } from '../state/VisorVariableManager.tsx';
 import { AggregateVariableComponentInfo } from './AggregateVariableComponentInfo.tsx';
 import { AggregateSelectionInfo } from './AggregateSelectionInfo.tsx';
 
@@ -134,13 +131,9 @@ export class AggregateVariableInfo {
         variableInfo: VisorVariableInfo,
         componentOptions: ReadonlyMap<string, AggregateVariableComponentInfo>
     ): number | null {
-        let componentId: number | null = node.variableComponent;
+        const componentId: number | null = node.variableComponent;
         const variable = node.variableCollection.getVariable(variableInfo.id);
         const firstOptionId = (variable ?? variableInfo).componentOptions[0].id;
-
-        if (componentId != null) {
-            componentId = normalizeVariableComponent(variableInfo.numComponents, componentId);
-        }
 
         if (componentId == null || !componentOptions.has(componentId.toString())) {
             return firstOptionId;

@@ -1,8 +1,4 @@
-import {
-    getVariableManager,
-    normalizeVariableComponent,
-    VisorVariableCollection,
-} from './state/VisorVariableManager.tsx';
+import { getVariableManager, VisorVariableCollection } from './state/VisorVariableManager.tsx';
 import { CreateVisorSceneGraph, VisorSceneNodeExtended } from './state/VisorSceneGraph.tsx';
 import { getPromiseResolver } from './utils/JsHelpers';
 import VisorAppState from './state/appstate/VisorAppState.tsx';
@@ -104,21 +100,16 @@ export class VisorFrontend {
             if (variable == null) {
                 return;
             }
-            const slot = normalizeVariableComponent(variable.numComponents, component);
-            variable.setCustomRange(slot, min, max);
+            variable.setCustomRange(component, min, max);
             for (const actorNode of sceneGraph.descendantActorNodesOrSelfArray) {
-                if (actorNode.variableId !== variableId) {
-                    continue;
-                }
-                const actorSlot = normalizeVariableComponent(
-                    variable.numComponents,
-                    actorNode.variableComponent
-                );
-                if (actorSlot === slot) {
+                if (
+                    actorNode.variableId === variableId &&
+                    actorNode.variableComponent == component
+                ) {
                     await actorNode.setScalarRangeAsync(min, max);
                 }
             }
-            await this.sendVariableRangeAsync(variableId, slot, min, max);
+            await this.sendVariableRangeAsync(variableId, component, min, max);
         };
         this.addCameraChangedListener = (callback) => {
             return renderer.addCameraChangedListener(callback);
