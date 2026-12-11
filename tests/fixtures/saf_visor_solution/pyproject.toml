@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = [
-    "pytest>=8.3,<9",
+    "pytest>=9.0.3,<10", # ansys-saf-glow-engine[dash] 2.6.0 requires pytest~=9.0.3.
     "pytest-playwright>=0.7,<0.8",
     "pytest-html>=4.2,<5",
 ]
