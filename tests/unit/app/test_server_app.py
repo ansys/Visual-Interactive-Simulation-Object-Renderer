@@ -212,6 +212,7 @@ def test_server_ready_builds_handler_and_binds(mock_server, area_cls):
     bridge = MagicMock(name="bridge")
     _build(mock_server, rca_window=rca_window, bridge=bridge)
     area = area_cls.return_value
+    area.name = "area-name-double"
 
     with (
         patch("ansys.visor.viewer.app.trame.server_app.RcaImageRenderScheduler") as scheduler_cls,
@@ -228,7 +229,7 @@ def test_server_ready_builds_handler_and_binds(mock_server, area_cls):
         rca_encoder="jpeg",
     )
     adapter_cls.assert_called_once_with(
-        rca_window, "view", scheduler=scheduler_cls.return_value, do_schedule_render_on_interaction=False
+        rca_window, "area-name-double", scheduler=scheduler_cls.return_value, do_schedule_render_on_interaction=False
     )
     area.add_view_handler.assert_called_once_with(adapter_cls.return_value)
     bridge.bind.assert_called_once_with(adapter_cls.return_value)

@@ -20,7 +20,10 @@ render after every event is turned off, so a still click renders nothing.
 
 A forwarded batch that ends a gesture (a button release or a wheel step) has
 the renderer record and publish the pipeline camera, and record a dragged
-cross-section plane, once, in the same locked section, after the batch.
+cross-section plane, once, in the same locked section, after the batch and
+after the second read.  Recording writes back the values it reads, which can
+change their last digits, so a read after it would see a still click as a
+change.
 """
 
 from __future__ import annotations
@@ -133,17 +136,18 @@ class VisorRcaWindow:
             self._vtk_lock.release()
 
     def _apply_deferred_and_compare(self) -> bool:
-        """Read the view parameters, apply deferred work, read them again; True when they differ, or at a gesture end after a changed batch; caller holds the lock."""
-        ends_gesture = any(event["type"] in GESTURE_END_EVENT_TYPES for event in self._pending_events)
+        """Read the view parameters, apply deferred work, read them again, then record a gesture end; True when the reads differ, or at a gesture end after a changed batch; caller holds the lock."""
         before = self._view_parameter_reader.read()
-        self._apply_deferred()
+        ends_gesture = self._apply_deferred()
         changed = self._view_parameter_reader.read().differs_from(before)
+        if ends_gesture:
+            self._record_gesture_end()
         needs_frame = changed or (ends_gesture and self._gesture_changed)
         self._gesture_changed = (self._gesture_changed or changed) and not ends_gesture
         return needs_frame
 
-    def _apply_deferred(self) -> None:
-        """Apply the last size, forward queued events in order, then record a gesture end once if any forwarded event ends one; caller holds the lock."""
+    def _apply_deferred(self) -> bool:
+        """Apply the last size and forward queued events in order; True when a forwarded event ends a gesture; caller holds the lock."""
         if self._pending_size is not None:
             self._renderer.set_viewport_size(*self._pending_size)
             self._renderer.set_pixel_scale(self._read_pixel_scale())
@@ -151,8 +155,7 @@ class VisorRcaWindow:
         events, self._pending_events = self._pending_events, []
         for event in events:
             self._capture.process_interaction_event(event)
-        if any(event["type"] in GESTURE_END_EVENT_TYPES for event in events):
-            self._record_gesture_end()
+        return any(event["type"] in GESTURE_END_EVENT_TYPES for event in events)
 
     def _record_gesture_end(self) -> None:
         """Record and publish what a finished gesture changed; caller holds the lock."""

@@ -114,7 +114,7 @@ class ServerApp(SceneTriggerApp):
             rca_encoder="jpeg",
         )
         view_handler = RcaViewAdapter(
-            self._rca_window, RCA_AREA_NAME, scheduler=scheduler, do_schedule_render_on_interaction=False
+            self._rca_window, self._rca_area.name, scheduler=scheduler, do_schedule_render_on_interaction=False
         )
         self._rca_area.add_view_handler(view_handler)
         self._rca_window.bind_pixel_scale(lambda: view_handler.scale_factor)

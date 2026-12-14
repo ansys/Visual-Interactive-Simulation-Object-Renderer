@@ -96,11 +96,11 @@ class ServerRenderer(VtkPipelineRenderer):
         self._vtk_renderer.SetBackground(background_rgb)
 
     def record_pipeline_camera(self) -> None:
-        """Record the pipeline camera through the ``sync_camera`` step and publish it.
+        """Record the pipeline camera through the ``sync_camera`` step and publish it; requests no frame.
 
         The step is :meth:`sync_camera`'s without its frame request: the
-        caller is producing a frame already.  Takes no lock; the caller holds
-        the scene lock.
+        caller decides whether the gesture needs a frame.  Takes no lock; the
+        caller holds the scene lock.
         """
         self._write_camera(self._read_pipeline_camera())
         self._publish_camera_record()
@@ -113,8 +113,8 @@ class ServerRenderer(VtkPipelineRenderer):
         bounds and normalises its normal, so reading it would rewrite a loaded
         plane that no drag touched.  The step is
         :meth:`sync_cross_section_plane`'s without its frame request: the
-        caller is producing a frame already.  Takes no lock; the caller holds
-        the scene lock.
+        caller decides whether the gesture needs a frame.  Takes no lock; the
+        caller holds the scene lock.
         """
         if not self._cross_section_widget.take_handle_moved():
             return

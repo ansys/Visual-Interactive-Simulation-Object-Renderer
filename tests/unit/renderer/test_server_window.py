@@ -307,6 +307,14 @@ def test_next_still_click_after_a_drag_requests_no_frame(window, capture, render
     assert requester.count == 2
 
 
+def test_still_click_after_view_up_write_back_requests_no_frame(window, renderer, requester):
+    """A view-up whose recorded write-back changes its last digits."""
+    renderer.active_camera().SetViewUp(0.1, 0.2, 0.3)
+    window.process_interaction_event(EVENT_1)
+    window.process_interaction_event(EVENT_3)
+    assert requester.count == 0
+
+
 def test_busy_lock_defers_the_event_and_reschedules(window, capture, lock, reschedule, requester):
     with lock_held_by_another_thread(lock):
         window.process_interaction_event(EVENT_1)
