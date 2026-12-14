@@ -14,6 +14,7 @@ from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkIOXML import vtkXMLMultiBlockDataReader
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer, vtkRenderWindow
 
+from ansys.visor.viewer.vtk.picking import reference_picker
 from ansys.visor.viewer.vtk.picking.pick_request import PickRequest
 from ansys.visor.viewer.vtk.picking.reference_picker import ReferencePicker
 
@@ -180,6 +181,26 @@ def test_pick_part_is_the_node_of_pick_cell():
     picker = ReferencePicker(scene.renderer, lambda: scene.parts)
 
     assert picker.pick_part(PickRequest(x=50, y=50, radius_css=6.0, pixel_scale=1.0)) == 4
+
+
+def test_part_outside_the_square_is_skipped_before_the_cell_prefilter(monkeypatch):
+    """A quad wholly right of the disc square (display x 90 to 95) never reaches candidate_cells; the quad under the pixel is hit."""
+    scene = _flat_scene()
+    scene.add(1, _quad(0.8, 0.9, -0.1, 0.1, 0.0))
+    under = _quad(-0.1, 0.1, -0.1, 0.1, 0.0)
+    scene.add(2, under)
+    prefiltered = []
+    real = reference_picker.candidate_cells
+
+    def record(polydata, world_to_display, square):
+        prefiltered.append(polydata)
+        return real(polydata, world_to_display, square)
+
+    monkeypatch.setattr(reference_picker, "candidate_cells", record)
+
+    hit = scene.pick(50, 50)
+
+    assert (_node_cell(hit), prefiltered) == ((2, 0), [under])
 
 
 # ---------------------------------------------------------------------------

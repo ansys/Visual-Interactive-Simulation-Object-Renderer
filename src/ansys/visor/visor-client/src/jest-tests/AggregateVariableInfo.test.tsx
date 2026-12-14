@@ -217,7 +217,7 @@ describe('AggregateVariableInfo', () => {
         const firstVariable = createVariable({
             id: 'POINT::velocity::3',
             name: 'velocity',
-            componentIds: [-1, 0],
+            componentIds: [-1, 0, 1, 2],
             ranges: new Map([
                 [-1, createRange(0, 100, 10, 90)],
                 [0, createRange(-10, 10, -5, 5)],
@@ -227,7 +227,7 @@ describe('AggregateVariableInfo', () => {
         const secondVariable = createVariable({
             id: 'POINT::velocity::3',
             name: 'velocity',
-            componentIds: [-1, 0],
+            componentIds: [-1, 0, 1, 2],
             ranges: new Map([
                 [-1, createRange(0, 100, 10, 90)],
                 [0, createRange(-20, 20, -15, 5)],

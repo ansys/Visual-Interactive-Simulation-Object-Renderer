@@ -62,6 +62,15 @@ You run VISOR with VTK (Visual Toolkit) rendering and Trame to support a client-
 workflows. You target VTK WASM with WebGL because WebGPU support is not yet available.
 
 
+Supported platforms
+-------------------
+
+VISOR is supported only on Windows and Linux.
+
+On Windows, VISOR is supported natively or in a Docker container. Running VISOR directly in Windows
+Subsystem for Linux (WSL) is not supported.
+
+
 Installation
 ------------
 

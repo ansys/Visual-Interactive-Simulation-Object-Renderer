@@ -118,8 +118,8 @@ export class AggregateVariableInfo {
      *
      * A node holds one component, belonging to the variable it is coloured by,
      * and it is read here for every variable in its collection.  A component
-     * with a range but no option (component 0 of a one-component variable,
-     * whose only option is the magnitude) is therefore replaced too.
+     * with a range but no matching option (for example a stored magnitude slot
+     * on a variable that no longer exposes magnitude in the UI) is replaced too.
      *
      * @param node - Scene node whose configured component is read.
      * @param variableInfo - Variable the component is resolved for.
