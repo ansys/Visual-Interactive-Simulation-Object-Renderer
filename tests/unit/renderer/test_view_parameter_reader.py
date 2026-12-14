@@ -14,7 +14,7 @@ from vtkmodules.vtkInteractionWidgets import (
 )
 from vtkmodules.vtkRenderingCore import vtkCamera
 
-from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
+from ansys.visor.viewer.renderer.view_parameter_reader import CAMERA_TOLERANCE, ViewParameterReader
 
 
 @pytest.fixture
@@ -41,14 +41,14 @@ def test_two_reads_of_an_unchanged_view_do_not_differ(reader):
     assert reader.read().differs_from(reader.read()) is False
 
 
-def test_camera_view_up_rounding_differs(reader, camera):
+def test_camera_move_within_tolerance_does_not_differ(reader, camera):
     before = reader.read()
     x, y, z = camera.GetViewUp()
-    camera.SetViewUp(x + 1e-12, y, z)
-    assert reader.read().differs_from(before) is True
+    camera.SetViewUp(x + CAMERA_TOLERANCE / 2, y, z)
+    assert reader.read().differs_from(before) is False
 
 
-def test_camera_dolly_differs(reader, camera):
+def test_camera_move_beyond_tolerance_differs(reader, camera):
     before = reader.read()
     camera.Dolly(1.1)
     assert reader.read().differs_from(before) is True

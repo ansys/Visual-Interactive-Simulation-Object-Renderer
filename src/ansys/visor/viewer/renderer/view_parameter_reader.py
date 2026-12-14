@@ -20,13 +20,19 @@ if TYPE_CHECKING:
     from vtkmodules.vtkInteractionWidgets import vtkWidgetRepresentation
     from vtkmodules.vtkRenderingCore import vtkCamera
 
+CAMERA_TOLERANCE: float = 1e-9
+"""Largest difference in any camera value still read as no change, in scene units or degrees.
+
+A still click after a drag leaves noise in the last digits of the view-up vector.
+"""
+
 WidgetParameters = tuple[object, ...]
 """One widget representation's parameters, compared exactly."""
 
 
 @dataclass(frozen=True)
 class CameraParameters:
-    """The camera values that move the image, compared exactly."""
+    """The camera values that move the image."""
 
     position: tuple[float, float, float]
     focal_point: tuple[float, float, float]
@@ -46,6 +52,14 @@ class CameraParameters:
             parallel_scale=camera.GetParallelScale(),
             parallel_projection=bool(camera.GetParallelProjection()),
         )
+
+    def close_to(self, other: CameraParameters, tolerance: float) -> bool:
+        """True when the projection matches and every other value is within tolerance of other's."""
+        if self.parallel_projection != other.parallel_projection:
+            return False
+        mine = (*self.position, *self.focal_point, *self.view_up, self.view_angle, self.parallel_scale)
+        theirs = (*other.position, *other.focal_point, *other.view_up, other.view_angle, other.parallel_scale)
+        return all(abs(a - b) <= tolerance for a, b in zip(mine, theirs))
 
 
 def _plane_parameters(rep: vtkImplicitPlaneRepresentation) -> WidgetParameters:
@@ -93,8 +107,8 @@ class ViewParameters:
     widgets: tuple[WidgetParameters, ...]
 
     def differs_from(self, other: ViewParameters) -> bool:
-        """True when any camera value or any widget's parameters changed."""
-        return self.camera != other.camera or self.widgets != other.widgets
+        """True when the camera moved beyond CAMERA_TOLERANCE or any widget's parameters changed."""
+        return not self.camera.close_to(other.camera, CAMERA_TOLERANCE) or self.widgets != other.widgets
 
 
 class ViewParameterReader:
