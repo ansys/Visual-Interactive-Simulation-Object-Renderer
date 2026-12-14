@@ -19,6 +19,7 @@ export default class VisorVariableState {
     private _defaultRanges: (number[] | undefined)[] | undefined = undefined;
     private _magnitudeRange: number[] | undefined = undefined;
     private _ranges: (number[] | undefined)[] = [];
+    private _componentLabels: string[] | undefined = undefined;
 
     constructor(
         state: StateInput<VisorVariableState> = null,
@@ -173,6 +174,22 @@ export default class VisorVariableState {
         }
     }
 
+    /** Per-component labels from VTK data (may be empty strings). */
+    get componentLabels(): string[] | undefined {
+        return this._componentLabels;
+    }
+
+    setComponentLabels(val: string[] | undefined, replace = false): void {
+        if (val === undefined) {
+            if (replace) {
+                this._componentLabels = undefined;
+            }
+        } else {
+            ensureArray(val, 'val');
+            this._componentLabels = [...val];
+        }
+    }
+
     copy(
         state: StateInput<VisorVariableState> = null,
         replace = false,
@@ -215,6 +232,10 @@ export default class VisorVariableState {
                 replace
             );
             this.setRanges(data.ranges === undefined ? this._ranges : data.ranges, replace);
+            this.setComponentLabels(
+                data.componentLabels === undefined ? this._componentLabels : data.componentLabels,
+                replace
+            );
         }
         return this;
     }
@@ -234,6 +255,7 @@ export default class VisorVariableState {
             defaultRanges: this.defaultRanges,
             magnitudeRange: this.magnitudeRange,
             ranges: this.ranges,
+            componentLabels: this.componentLabels,
         };
     }
 }

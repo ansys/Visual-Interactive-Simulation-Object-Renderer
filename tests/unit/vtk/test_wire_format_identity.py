@@ -491,6 +491,7 @@ def test_scene_details_json_carries_every_record_key_and_no_null():
             "defaultRanges": [[-5.0, 10.0]],
             "magnitudeRange": [-5.0, 10.0],
             "ranges": [[-5.0, 10.0]],
+            "componentLabels": [],
         },
         "POINT::velocity::3": {
             "id": "POINT::velocity::3",
@@ -502,6 +503,7 @@ def test_scene_details_json_carries_every_record_key_and_no_null():
             "defaultRanges": [[0.0, 1.0], [0.0, 2.0], [0.0, 3.0]],
             "magnitudeRange": [0.0, 4.0],
             "ranges": [[0.0, 1.0], [0.0, 2.0], [0.0, 3.0]],
+            "componentLabels": [],
         },
     }
 

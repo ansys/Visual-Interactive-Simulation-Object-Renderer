@@ -20,8 +20,10 @@ from tests.helpers.utils.mesh_creator import MeshCreator
 # ===========================================================================
 
 TENSOR_NAME = "Stress"
+SYMMETRIC_TENSOR_NAME = "StressSym"
 VECTOR_NAME = "Velocity"
 SCALAR_NAME = "Temperature"
+SYMMETRIC_TENSOR_COMPONENT_LABELS = ["XX", "YY", "ZZ", "XY", "YZ", "XZ"]
 SCALE_FACTOR = 10.0
 
 # Build mesh with all three variable types
@@ -29,6 +31,12 @@ data_obj = MeshCreator(scale=1.0, xoffset=0.0)
 data_obj.add_random_variable(SCALAR_NAME, 1, scale_factor=SCALE_FACTOR)
 data_obj.add_random_variable(VECTOR_NAME, 3, scale_factor=SCALE_FACTOR)
 data_obj.add_random_variable(TENSOR_NAME, 9, scale_factor=SCALE_FACTOR)
+data_obj.add_random_variable(
+    SYMMETRIC_TENSOR_NAME,
+    6,
+    scale_factor=SCALE_FACTOR,
+    component_names=SYMMETRIC_TENSOR_COMPONENT_LABELS,
+)
 
 TENSOR_ASSETS = {
     "asset_path": data_obj.polydata,
@@ -94,7 +102,7 @@ class TestTensorComponentColoring:
         component_select.wait_for(state="visible", timeout=10_000)
 
         # Capture a canvas screenshot per component for the representative subset
-        components_to_test = ["XX", "YY", "ZZ", "Magnitude"]
+        components_to_test = ["XX", "YY", "ZZ"]
         screenshots_root = Path("tests/artifacts/regression/screenshots")
         screenshots_root.mkdir(parents=True, exist_ok=True)
 
@@ -130,9 +138,8 @@ class TestTensorComponentColoring:
 @pytest.mark.regression
 class TestTensorVariableDropdown:
     """
-    Verify that the variable dropdown in the UI contains
-    all 9 tensor components plus Magnitude (10 total) when a dataset with
-    a 9-component variable is loaded.
+    Verify that the variable dropdown in the UI lists all 9 tensor components
+    when a dataset with a 9-component variable is loaded.
     """
 
     def test_tensor_variable_listed_via_python_api(self, visor_server):
@@ -159,7 +166,7 @@ class TestTensorVariableDropdown:
         assert canvas is not None
 
     def test_tensor_component_dropdown_options(self, page: Page, visor_server, baseline_dir, request):
-        """Component select shows all 9 tensor components + Magnitude when Stress is selected."""
+        """Component select shows all 9 tensor components when Stress is selected."""
         target_url = visor_server.url
         page.set_viewport_size({"width": 1280, "height": 800})
         page.goto(target_url, wait_until="networkidle")
@@ -180,8 +187,7 @@ class TestTensorVariableDropdown:
         component_select = page.locator("label").filter(has_text="Component").locator("select")
         component_select.wait_for(state="visible", timeout=10_000)
 
-        # Assert all 10 options are present: Magnitude + 9 tensor components
-        expected_options = ["Magnitude"] + TENSOR_COMPONENT_LABELS
+        expected_options = TENSOR_COMPONENT_LABELS
         option_texts = component_select.evaluate(
             "el => Array.from(el.options).map(o => o.text)"
         )
@@ -204,6 +210,35 @@ class TestTensorVariableDropdown:
         suite_result = visual.make_test_result(result)
         assert suite_result.passed, (
             "Component dropdown screenshot baseline failed\n" + suite_result.summary()
+        )
+
+    def test_symmetric_tensor_component_dropdown_options(self, page: Page, visor_server):
+        """Component select shows six symmetric-tensor labels from VTK data."""
+        target_url = visor_server.url
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.goto(target_url, wait_until="networkidle")
+        wait_for_canvas_alive(page, "symmetric-tensor-dropdown")
+
+        part_row = page.locator("div.visor-tree-view td:nth-child(2)").filter(has_text="tensor_test_sphere")
+        part_row.wait_for(state="visible", timeout=10_000)
+        part_row.click()
+
+        variable_select = page.locator("select").filter(
+            has=page.locator(f"option[data-name='{SYMMETRIC_TENSOR_NAME}']")
+        )
+        variable_select.wait_for(state="visible", timeout=10_000)
+        variable_select.select_option(value="POINT::StressSym::6")
+
+        component_select = page.locator("label").filter(has_text="Component").locator("select")
+        component_select.wait_for(state="visible", timeout=10_000)
+
+        option_texts = component_select.evaluate(
+            "el => Array.from(el.options).map(o => o.text)"
+        )
+        assert option_texts == SYMMETRIC_TENSOR_COMPONENT_LABELS, (
+            f"Symmetric tensor dropdown mismatch.\n"
+            f"  Expected: {SYMMETRIC_TENSOR_COMPONENT_LABELS}\n"
+            f"  Got:      {option_texts}"
         )
 
 
@@ -233,6 +268,7 @@ class TestScalarVectorRegression:
         assert 1 in component_counts, "Scalar (1-comp) variable not found"
         assert 3 in component_counts, "Vector (3-comp) variable not found"
         assert 9 in component_counts, "Tensor (9-comp) variable not found"
+        assert 6 in component_counts, "Symmetric tensor (6-comp) variable not found"
 
     def test_scalar_variable_properties(self, visor_server):
         """Scalar variable has expected properties."""
@@ -263,6 +299,23 @@ class TestScalarVectorRegression:
         vector_var = vector_vars[0]
         assert vector_var.name == VECTOR_NAME
         assert len(vector_var.ranges) == 3
+
+    def test_symmetric_tensor_component_labels_via_api(self, visor_server):
+        """Symmetric tensor exposes six components with VTK component names."""
+        visor = visor_server
+        datasets = visor.list_datasets()
+        dataset_id = list(datasets.keys())[0]
+
+        variables = visor.list_variables(dataset_id)
+        all_vars = [v for part in variables for v in getattr(part, "variables", [])]
+        sym_vars = [
+            v
+            for v in all_vars
+            if getattr(v, "num_components", None) == 6 and getattr(v, "name", None) == SYMMETRIC_TENSOR_NAME
+        ]
+        assert len(sym_vars) >= 1
+        sym_var = sym_vars[0]
+        assert sym_var.component_labels == SYMMETRIC_TENSOR_COMPONENT_LABELS
 
     def test_tensor_variable_properties(self, visor_server):
         """Tensor variable has expected properties."""

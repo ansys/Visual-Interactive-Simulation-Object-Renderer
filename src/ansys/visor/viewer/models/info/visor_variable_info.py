@@ -26,6 +26,7 @@ class VisorVariableInfo(BaseModel):
     num_components: int = Field(alias="numComponents")
     ranges: List[Tuple[float, float]]
     magnitude_range: Tuple[float, float] | None = Field(default=None, alias="magnitudeRange")
+    component_labels: List[str] = Field(default_factory=list, alias="componentLabels")
 
     @field_serializer("type")
     def _serialize_type(self, value: VisorVtkVariableType) -> str:

@@ -36,6 +36,7 @@ class VisorVariableRecord(BaseModel):
     and ``ranges`` are the custom (effective) ranges; ``default_magnitude_range`` and
     ``default_ranges`` are the ranges widened across every participating part.
     ``part_ids`` lists the parts that carry the variable.
+    ``component_labels`` lists VTK component names in array order (may be empty strings).
 
     The identity and range fields share their attribute names and aliases with
     :class:`VisorVariableState`, which is the persisted projection (:meth:`to_variable_state`).
@@ -51,6 +52,7 @@ class VisorVariableRecord(BaseModel):
     default_ranges: List[Tuple[float, float]] = Field(..., alias="defaultRanges")
     magnitude_range: Tuple[float, float] = Field(..., alias="magnitudeRange")
     ranges: List[Tuple[float, float]] = Field(...)
+    component_labels: List[str] = Field(default_factory=list, alias="componentLabels")
 
     @field_serializer("type")
     def _serialize_type(self, value: VisorVtkVariableType) -> str:
@@ -102,6 +104,7 @@ class _VariableAccumulator:
     part_ids: List[int] = field(default_factory=list, init=False)
     magnitude: Range | None = field(default=None, init=False)
     components: List[Range | None] = field(default_factory=list, init=False)
+    component_labels: List[str] = field(default_factory=list, init=False)
 
     def __post_init__(self) -> None:
         """Start with one empty default slot per component."""
@@ -142,6 +145,21 @@ class _VariableAccumulator:
         for k in range(min(self.num_components, len(variable.ranges))):
             self.components[k] = self._widen(self.components[k], variable.ranges[k])
 
+        if not self.component_labels:
+            self.component_labels = list(variable.component_labels)
+        elif variable.component_labels != self.component_labels:
+            logger.debug(
+                "variable %s component labels differ on part %s; merging non-empty slots",
+                self.variable_id,
+                part_id,
+            )
+            self.component_labels = [
+                self.component_labels[i]
+                if i < len(self.component_labels) and self.component_labels[i]
+                else (variable.component_labels[i] if i < len(variable.component_labels) else "")
+                for i in range(self.num_components)
+            ]
+
     def to_record(self, previous_record: VisorVariableRecord | None) -> VisorVariableRecord:
         """Build the record, carrying each custom slot from ``previous_record``."""
         n = self.num_components
@@ -178,6 +196,7 @@ class _VariableAccumulator:
             default_ranges=default_ranges,
             magnitude_range=custom_magnitude,
             ranges=custom_ranges,
+            component_labels=list(self.component_labels),
         )
 
 
