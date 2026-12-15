@@ -19,6 +19,7 @@ from vtkmodules.vtkFiltersSources import vtkSphereSource
 from ansys.visor.viewer.models.common.visor_camera_state import VisorCameraState
 from ansys.visor.viewer.renderer.server_renderer import ServerRenderer
 from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 
 
 class _RecordingFrameRequester:
@@ -45,10 +46,21 @@ class _RecordingViewRecordPublisher:
         self.planes.append(cross_section_state)
 
 
+def _build_window(capture, renderer: ServerRenderer, requester: _RecordingFrameRequester) -> VisorRcaWindow:
+    """The window over capture and renderer, reading the renderer's camera and widget representations."""
+    return VisorRcaWindow(
+        capture,
+        renderer,
+        threading.RLock(),
+        lambda: None,
+        requester.request_frame,
+        ViewParameterReader(renderer.active_camera, renderer.widget_representations),
+    )
+
 def test_first_frame_is_background():
     renderer = ServerRenderer((0.2, 0.4, 0.6), _RecordingFrameRequester(), MagicMock(name="camera_publisher"))
     capture = VtkRemoteControlledArea(renderer.render_window)
-    window = VisorRcaWindow(capture, renderer, threading.RLock(), lambda: None)
+    window = _build_window(capture, renderer, _RecordingFrameRequester())
 
     image, cols, rows = window.img_cols_rows
 
@@ -68,6 +80,13 @@ def _event(event_type: str, x: int, y: int, **extra) -> dict:
 
 @pytest.fixture
 def requester() -> _RecordingFrameRequester:
+    """The renderer's frame requester."""
+    return _RecordingFrameRequester()
+
+
+@pytest.fixture
+def window_requester() -> _RecordingFrameRequester:
+    """The window's frame requester, called when an interaction changes the view."""
     return _RecordingFrameRequester()
 
 
@@ -100,8 +119,8 @@ def renderer(requester, publisher) -> ServerRenderer:
 
 
 @pytest.fixture
-def window(renderer) -> VisorRcaWindow:
-    w = VisorRcaWindow(VtkRemoteControlledArea(renderer.render_window), renderer, threading.RLock(), lambda: None)
+def window(renderer, window_requester) -> VisorRcaWindow:
+    w = _build_window(VtkRemoteControlledArea(renderer.render_window), renderer, window_requester)
     w.img_cols_rows
     return w
 
@@ -152,6 +171,40 @@ def test_click_on_orientation_ball_records_snapped_camera(window, renderer):
     assert record.view_up == pytest.approx([0.0, 0.0, 1.0], abs=1e-6)
 
 
+# ---------------------------------------------------------------------------
+# The window requests a frame only when an interaction changes the view
+# ---------------------------------------------------------------------------
+
+
+def test_still_click_requests_no_frame(window, window_requester):
+    window.process_interaction_event(_event("LeftButtonPress", 150, 150))
+    window.process_interaction_event(_event("LeftButtonRelease", 150, 150))
+    assert window_requester.count == 0
+
+
+def test_wheel_requests_one_window_frame(window, window_requester):
+    window.process_interaction_event(_event("MouseWheel", 150, 150, spinY=1))
+    assert window_requester.count == 1
+
+
+def test_hover_over_orientation_ball_requests_a_frame(window, window_requester):
+    window.process_interaction_event(_event("MouseMove", 114, 72))
+    assert window_requester.count == 1
+
+
+def test_drag_requests_a_frame_per_move_and_one_at_release(window, window_requester):
+    window.process_interaction_event(_event("LeftButtonPress", 150, 150))
+    window.process_interaction_event(_event("MouseMove", 170, 160))
+    window.process_interaction_event(_event("MouseMove", 190, 170))
+    window.process_interaction_event(_event("LeftButtonRelease", 190, 170))
+    assert window_requester.count == 3
+
+
+def test_plane_drag_requests_window_frames(plane_window, window_requester):
+    _drag_plane_handle(plane_window)
+    assert window_requester.count >= 1
+
+
 
 # ---------------------------------------------------------------------------
 # A cross-section drag moves the clip plane and records it at gesture end
@@ -159,13 +212,14 @@ def test_click_on_orientation_ball_records_snapped_camera(window, renderer):
 
 
 @pytest.fixture
-def plane_window(renderer, requester, publisher) -> VisorRcaWindow:
+def plane_window(renderer, requester, window_requester, publisher) -> VisorRcaWindow:
     """The sphere scene with the widget placed on its bounds and turned on; one frame drawn, recorders cleared."""
     renderer.update_bounds([-0.5, 0.5, -0.5, 0.5, -0.5, 0.5])
     renderer.set_cross_section_visibility(True)
-    w = VisorRcaWindow(VtkRemoteControlledArea(renderer.render_window), renderer, threading.RLock(), lambda: None)
+    w = _build_window(VtkRemoteControlledArea(renderer.render_window), renderer, window_requester)
     w.img_cols_rows
     requester.count = 0
+    window_requester.count = 0
     publisher.planes.clear()
     return w
 

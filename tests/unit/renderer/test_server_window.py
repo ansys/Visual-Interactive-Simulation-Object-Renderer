@@ -5,7 +5,9 @@ The renderer is a real ServerRenderer, never rendered.  The capture is a
 recording double whose ``img_cols_rows`` returns a hand-written frame.  The lock
 is a real ``threading.RLock`` held, where a test needs it held, by a second
 thread: the lock is re-entrant, so a hold on the test's own thread would let the
-window's non-blocking acquire succeed.
+window's non-blocking acquire succeed.  The view parameters are read by a real
+ViewParameterReader over the renderer's camera and widget representations;
+the capture's ``on_event`` hook stands in for an event that moves the camera.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import pytest
 
 from ansys.visor.viewer.renderer.server_renderer import ServerRenderer
 from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
+from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 from tests.helpers.utils.locks import LOCK_TIMEOUT_S, lock_held_by_another_thread
 
 EVENT_1 = {"type": "LeftButtonPress", "x": 10, "y": 20}
@@ -44,6 +47,7 @@ class _RecordingCapture:
         self.captures = 0
         self.events: list[dict] = []
         self.on_capture: Callable[[], None] | None = None
+        self.on_event: Callable[[dict], None] | None = None
 
     @property
     def img_cols_rows(self):
@@ -57,6 +61,8 @@ class _RecordingCapture:
 
     def process_interaction_event(self, event: dict) -> None:
         self.events.append(event)
+        if self.on_event is not None:
+            self.on_event(event)
 
 
 class _RecordingReschedule:
@@ -112,8 +118,25 @@ def reschedule() -> _RecordingReschedule:
 
 
 @pytest.fixture
-def window(capture, renderer, lock, reschedule) -> VisorRcaWindow:
-    bound = VisorRcaWindow(capture, renderer, lock, reschedule)
+def requester() -> _RecordingFrameRequester:
+    """The window's frame requester, apart from the renderer's."""
+    return _RecordingFrameRequester()
+
+
+def _build_window(capture, renderer, lock, reschedule, requester=None) -> VisorRcaWindow:
+    return VisorRcaWindow(
+        capture,
+        renderer,
+        lock,
+        reschedule,
+        (requester or _RecordingFrameRequester()).request_frame,
+        ViewParameterReader(renderer.active_camera, renderer.widget_representations),
+    )
+
+
+@pytest.fixture
+def window(capture, renderer, lock, reschedule, requester) -> VisorRcaWindow:
+    bound = _build_window(capture, renderer, lock, reschedule, requester)
     bound.bind_pixel_scale(lambda: 1.0)
     return bound
 
@@ -182,7 +205,7 @@ def test_resize_coalesces_to_last_size(window, renderer, lock):
 
 def test_resize_applies_the_bound_pixel_scale(capture, renderer, lock, reschedule):
     scale = {"value": 2.0}
-    bound = VisorRcaWindow(capture, renderer, lock, reschedule)
+    bound = _build_window(capture, renderer, lock, reschedule)
     bound.bind_pixel_scale(lambda: scale["value"])
     with patch.object(renderer, "set_pixel_scale") as spy:
         bound.process_resize_event(64, 48)
@@ -194,7 +217,7 @@ def test_resize_applies_the_bound_pixel_scale(capture, renderer, lock, reschedul
 
 
 def test_resize_before_the_pixel_scale_is_bound_raises(capture, renderer, lock, reschedule):
-    unbound = VisorRcaWindow(capture, renderer, lock, reschedule)
+    unbound = _build_window(capture, renderer, lock, reschedule)
     unbound.process_resize_event(64, 48)
     with pytest.raises(RuntimeError):
         unbound.img_cols_rows
@@ -236,3 +259,55 @@ def test_gesture_end_recorded_under_lock_only(window, renderer, lock):
         window.img_cols_rows
     assert spy.call_count == 1
 
+
+def _dolly_on_move(renderer: ServerRenderer) -> Callable[[dict], None]:
+    """An on_event hook that moves the camera on each MouseMove, as a drag would."""
+
+    def move(event: dict) -> None:
+        if event["type"] == "MouseMove":
+            renderer.active_camera().Dolly(1.1)
+
+    return move
+
+
+def test_still_click_forwards_now_and_requests_no_frame(window, capture, requester):
+    window.process_interaction_event(EVENT_1)
+    window.process_interaction_event(EVENT_3)
+    assert (requester.count, capture.captures, capture.events) == (0, 0, [EVENT_1, EVENT_3])
+
+
+def test_camera_change_requests_a_frame(window, capture, renderer, requester):
+    capture.on_event = _dolly_on_move(renderer)
+    window.process_interaction_event(EVENT_2)
+    assert (requester.count, capture.captures) == (1, 0)
+
+
+def test_still_release_after_a_drag_requests_the_final_frame(window, capture, renderer, requester):
+    capture.on_event = _dolly_on_move(renderer)
+    for event in (EVENT_1, EVENT_2, EVENT_3):
+        window.process_interaction_event(event)
+    assert requester.count == 2
+
+
+def test_gesture_change_forwarded_by_a_frame_still_requests_the_final_frame(window, capture, renderer, lock, requester):
+    capture.on_event = _dolly_on_move(renderer)
+    window.process_interaction_event(EVENT_1)
+    with lock_held_by_another_thread(lock):
+        window.process_interaction_event(EVENT_2)
+    window.img_cols_rows
+    assert requester.count == 0
+    window.process_interaction_event(EVENT_3)
+    assert requester.count == 1
+
+
+def test_next_still_click_after_a_drag_requests_no_frame(window, capture, renderer, requester):
+    capture.on_event = _dolly_on_move(renderer)
+    for event in (EVENT_1, EVENT_2, EVENT_3, EVENT_1, EVENT_3):
+        window.process_interaction_event(event)
+    assert requester.count == 2
+
+
+def test_busy_lock_defers_the_event_and_reschedules(window, capture, lock, reschedule, requester):
+    with lock_held_by_another_thread(lock):
+        window.process_interaction_event(EVENT_1)
+    assert (capture.events, reschedule.count, requester.count) == ([], 1, 0)

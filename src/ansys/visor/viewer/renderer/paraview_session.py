@@ -19,7 +19,7 @@ from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
 from ansys.visor.viewer.models.common.visor_camera_state import VisorCameraState
 
 if TYPE_CHECKING:
-    from vtkmodules.vtkRenderingCore import vtkRenderWindow
+    from vtkmodules.vtkRenderingCore import vtkCamera, vtkRenderWindow
 
     from ansys.visor.viewer.core.pvserver_address import PvserverAddress
 
@@ -94,6 +94,9 @@ class ParaviewSession(Protocol):
 
     def read_camera(self) -> VisorCameraState:
         """Read the view camera properties."""
+
+    def active_camera(self) -> vtkCamera:
+        """The view's client-side camera, which the interactor moves."""
 
     def reset_camera(self, bounds: list[float]) -> None:
         """ResetCamera to bounds and rotate about their centre."""
@@ -292,7 +295,7 @@ class PvSimpleSession:
         The proxy's camera properties lag a gesture until they are
         synchronised, so the camera object is read instead.
         """
-        camera = self._view.GetActiveCamera()
+        camera = self.active_camera()
         return VisorCameraState(
             position=list(camera.GetPosition()),
             focal_point=list(camera.GetFocalPoint()),
@@ -302,6 +305,10 @@ class PvSimpleSession:
             view_angle=camera.GetViewAngle(),
             parallel_scale=camera.GetParallelScale(),
         )
+
+    def active_camera(self) -> vtkCamera:
+        """The view's client-side camera, which the interactor moves."""
+        return self._view.GetActiveCamera()
 
     def reset_camera(self, bounds: list[float]) -> None:
         """ResetCamera to bounds on the view proxy and rotate about their centre.
