@@ -16,6 +16,12 @@ per-block lists, and the source's block selection, are written at the next
 frame, once each, however many parts changed since the last one; the capture
 calls :meth:`ParaviewRenderer.flush_writes` before it renders.  Parts
 coloured by a variable share one colour map per :class:`ColorMapKey`.
+
+Selecting a block writes nothing to its representation: rewriting a
+composite representation's per-block lists rebuilds every block's geometry
+on the GPU.  The block stays drawn there and is drawn again, tinted, by a
+selected group whose representation is pulled towards the camera, so the
+tint is drawn over the block's own faces.
 """
 
 from __future__ import annotations
@@ -172,8 +178,9 @@ class _Look:
 class _SelectedGroup:
     """The selected blocks of one source that share a look, drawn tinted through their own extract and representation.
 
-    The source's representation hides these blocks, so nothing is drawn
-    coplanar with them.  The tint is written on the whole representation, as
+    The source's representation still draws these blocks; the group's
+    representation is pulled towards the camera, so its tinted faces are
+    drawn over theirs.  The tint is written on the whole representation, as
     the pipeline renderer tints a selected actor, because ParaView has no
     per-block lighting terms; a block coloured by an array is drawn through
     its key's tinted map, so the tint shows over the array's colours.  The
@@ -186,21 +193,21 @@ class _SelectedGroup:
         session: ParaviewSession,
         color_maps: _ColorMaps,
         source: PvSource,
-        selectors: list[str],
         representation: str | None,
     ) -> None:
-        """Extract the blocks at selectors and show them tinted, drawn as representation when one is given."""
+        """Show an empty extract of source, hidden and tinted, over coincident faces, as representation or Surface."""
         self._session = session
         self._color_maps = color_maps
-        self.extract = session.extract_blocks(source, selectors)
+        self.extract = session.extract_blocks(source, [])
         self._rep = session.show(self.extract)
-        self._selectors = list(selectors)
+        session.set_property(self._rep, "Visibility", 0)
+        self._selectors: list[str] = []
         self.look: _Look | None = None
         session.set_property(self._rep, "AmbientColor", list(SELECTED_AMBIENT_RGB))
         session.set_property(self._rep, "Ambient", SELECTED_TINT_STRENGTH)
         session.set_property(self._rep, "Diffuse", 1.0 - SELECTED_TINT_STRENGTH)
-        if representation is not None:
-            self.set_representation(representation)
+        session.draw_over_coincident_surfaces(self._rep)
+        self.set_representation("Surface" if representation is None else representation)
 
     def show(self, selectors: list[str], look: _Look) -> None:
         """Draw the blocks at selectors with look, writing only what changed."""
@@ -258,24 +265,27 @@ class BlockTable:
 
     Each list is written whole, in registration order, from the entries;
     values are strings, as ParaView stores them.  A block not in the table is
-    hidden.  A visible selected block is drawn by a selected group, not by
-    the representation.  Changes only mark their lists stale; :meth:`flush`
-    writes each stale list, and the selected groups, once.
+    hidden.  A visible selected block is drawn by the representation and,
+    tinted over it, by a selected group; selecting writes nothing to the
+    representation.  The first group is created hidden with the table.
+    Changes only mark their lists stale; :meth:`flush` writes each stale
+    list, and the selected groups, once.
     """
 
     def __init__(
         self, session: ParaviewSession, source: PvSource, rep: PvRepresentation, color_maps: _ColorMaps
     ) -> None:
-        """Hold no blocks, so none is shown."""
+        """Hold no blocks, so none is shown, and one hidden selected group."""
         self._session = session
         self._source = source
         self._rep = rep
         self._color_maps = color_maps
         self._entries: dict[str, _BlockEntry] = {}
         self._selected: set[str] = set()
-        self._groups: list[_SelectedGroup] = []
         self._representation: str | None = None
+        self._written_colors: list[str] = []
         self._stale: set[Callable[[], None]] = set()
+        self._groups: list[_SelectedGroup] = [_SelectedGroup(session, color_maps, source, None)]
         self._write_visible()
 
     def flush(self) -> None:
@@ -324,12 +334,12 @@ class BlockTable:
         self._stale_if_selected(selector)
 
     def set_selected(self, selector: str, selected: bool) -> None:
-        """Draw the block in its look's selected group, or back in the representation."""
+        """Draw the block tinted in its look's selected group, or not; the representation keeps drawing it."""
         if selected:
             self._selected.add(selector)
         else:
             self._selected.discard(selector)
-        self._stale.update((self._write_visible, self._write_selected))
+        self._stale.add(self._write_selected)
 
     def color_by(self, selector: str, key: ColorMapKey, lut: PvLookupTable) -> None:
         """Colour the block by key's array through lut."""
@@ -364,7 +374,7 @@ class BlockTable:
         self._session.set_property(
             self._rep,
             "BlockSelectors",
-            [s for s, e in self._entries.items() if e.visible and s not in self._selected],
+            [s for s, e in self._entries.items() if e.visible],
         )
 
     def _write_opacities(self) -> None:
@@ -375,11 +385,15 @@ class BlockTable:
         self._session.set_property(self._rep, "BlockOpacities", values)
 
     def _write_colors(self) -> None:
+        """Write the per-block solid colours, only when the list differs from the one last written."""
         values: list[str] = []
         for selector, entry in self._entries.items():
             if entry.rgb is not None:
                 values += [selector, *(str(c) for c in entry.rgb)]
+        if values == self._written_colors:
+            return
         self._session.set_property(self._rep, "BlockColors", values)
+        self._written_colors = values
 
     def _write_color_maps(self) -> None:
         """Write the per-block colour arrays and maps, one aligned entry per block.
@@ -437,9 +451,7 @@ class BlockTable:
             if group is None and spare:
                 group = spare.pop(0)
             if group is None:
-                group = _SelectedGroup(
-                    self._session, self._color_maps, self._source, selectors, self._representation
-                )
+                group = _SelectedGroup(self._session, self._color_maps, self._source, self._representation)
                 self._groups.append(group)
             group.show(selectors, look)
         for group in spare:
@@ -575,9 +587,8 @@ class _BlockPart:
         self._table.set_diffuse(self._selector, rgb)
 
     def set_selected(self, selected: bool, diffuse_rgb: list) -> None:
-        """Draw the block in its source's tinted selected group, or back in the representation, and write its colour."""
+        """Draw the block tinted in its source's selected group, or not; its colour is the one last written."""
         self._table.set_selected(self._selector, selected)
-        self._table.set_diffuse(self._selector, diffuse_rgb)
 
     def color_by(self, key: ColorMapKey, lut: PvLookupTable) -> None:
         self.color_key = key
@@ -863,14 +874,15 @@ class ParaviewRenderer(IRenderer):
         self._frame_requester.request_frame()
 
     def apply_selected(self, node_id: int, selected: bool, diffuse_rgb: list) -> None:
-        """Show the part selected or not, writing its colour on both branches; then request a frame.
+        """Show the part selected or not, then request a frame; a whole representation also takes diffuse_rgb.
 
         A whole representation is tinted with AmbientColor, Ambient and
         Diffuse, as the pipeline renderer tints an actor.  ParaView has no
-        per-block lighting terms, so a block is instead hidden in its
-        representation and drawn, tinted the same way, by the selected group
-        for its look.  A part coloured by an array is drawn through its
-        key's tinted map, so the tint shows over the array's colours.
+        per-block lighting terms, so a block is instead drawn again, tinted
+        the same way and over its own faces, by the selected group for its
+        look; nothing is written to its representation.  A part coloured by
+        an array is drawn through its key's tinted map, so the tint shows
+        over the array's colours.
         """
         part = self._part(node_id, "apply_selected")
         if part is None:
