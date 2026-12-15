@@ -14,7 +14,7 @@ from vtkmodules.vtkInteractionWidgets import (
 )
 from vtkmodules.vtkRenderingCore import vtkCamera
 
-from ansys.visor.viewer.renderer.view_parameter_reader import CAMERA_TOLERANCE, ViewParameterReader
+from ansys.visor.viewer.renderer.view_parameter_reader import CAMERA_RELATIVE_TOLERANCE, ViewParameterReader
 
 
 @pytest.fixture
@@ -44,8 +44,25 @@ def test_two_reads_of_an_unchanged_view_do_not_differ(reader):
 def test_camera_move_within_tolerance_does_not_differ(reader, camera):
     before = reader.read()
     x, y, z = camera.GetViewUp()
-    camera.SetViewUp(x + CAMERA_TOLERANCE / 2, y, z)
+    camera.SetViewUp(x + CAMERA_RELATIVE_TOLERANCE / 2, y, z)
     assert reader.read().differs_from(before) is False
+
+
+def test_camera_move_within_tolerance_of_a_large_scene_does_not_differ(reader, camera):
+    """1e-3 at distance 1e7 is 1e-10 of the distance."""
+    camera.SetPosition(0.0, 0.0, 1e7)
+    before = reader.read()
+    camera.SetPosition(1e-3, 0.0, 1e7)
+    assert reader.read().differs_from(before) is False
+
+
+def test_camera_pan_of_a_tiny_scene_differs(reader, camera):
+    """1e-10 at distance 1e-6 is 1e-4 of the distance."""
+    camera.SetPosition(0.0, 0.0, 1e-6)
+    before = reader.read()
+    camera.SetPosition(1e-10, 0.0, 1e-6)
+    camera.SetFocalPoint(1e-10, 0.0, 0.0)
+    assert reader.read().differs_from(before) is True
 
 
 def test_camera_move_beyond_tolerance_differs(reader, camera):

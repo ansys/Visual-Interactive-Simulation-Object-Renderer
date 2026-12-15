@@ -11,6 +11,7 @@ pipeline or reads geometry.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Sequence
 
@@ -20,10 +21,12 @@ if TYPE_CHECKING:
     from vtkmodules.vtkInteractionWidgets import vtkWidgetRepresentation
     from vtkmodules.vtkRenderingCore import vtkCamera
 
-CAMERA_TOLERANCE: float = 1e-9
-"""Largest difference in any camera value still read as no change, in scene units or degrees.
+CAMERA_RELATIVE_TOLERANCE: float = 1e-6
+"""Largest camera difference still read as no change: a fraction of the camera distance for lengths, and an absolute
+difference for view-up and view angle (degrees).
 
-A still click after a drag leaves noise in the last digits of the view-up vector.
+ParaView's interactor re-normalises the camera on a still click; the noise grows with the camera distance (position)
+and with the scene's offset from the origin over that distance (view-up).
 """
 
 WidgetParameters = tuple[object, ...]
@@ -53,13 +56,24 @@ class CameraParameters:
             parallel_projection=bool(camera.GetParallelProjection()),
         )
 
+    @property
+    def distance(self) -> float:
+        """Distance from the position to the focal point, in scene units."""
+        return math.dist(self.position, self.focal_point)
+
     def close_to(self, other: CameraParameters, tolerance: float) -> bool:
-        """True when the projection matches and every other value is within tolerance of other's."""
+        """True when the projection matches, the lengths are within tolerance times the larger camera distance, and view-up and view angle are within tolerance."""
         if self.parallel_projection != other.parallel_projection:
             return False
-        mine = (*self.position, *self.focal_point, *self.view_up, self.view_angle, self.parallel_scale)
-        theirs = (*other.position, *other.focal_point, *other.view_up, other.view_angle, other.parallel_scale)
-        return all(abs(a - b) <= tolerance for a, b in zip(mine, theirs))
+        length_tolerance = tolerance * max(self.distance, other.distance)
+        lengths = zip(
+            (*self.position, *self.focal_point, self.parallel_scale),
+            (*other.position, *other.focal_point, other.parallel_scale),
+        )
+        unitless = zip((*self.view_up, self.view_angle), (*other.view_up, other.view_angle))
+        return all(abs(a - b) <= length_tolerance for a, b in lengths) and all(
+            abs(a - b) <= tolerance for a, b in unitless
+        )
 
 
 def _plane_parameters(rep: vtkImplicitPlaneRepresentation) -> WidgetParameters:
@@ -107,8 +121,8 @@ class ViewParameters:
     widgets: tuple[WidgetParameters, ...]
 
     def differs_from(self, other: ViewParameters) -> bool:
-        """True when the camera moved beyond CAMERA_TOLERANCE or any widget's parameters changed."""
-        return not self.camera.close_to(other.camera, CAMERA_TOLERANCE) or self.widgets != other.widgets
+        """True when the camera moved beyond CAMERA_RELATIVE_TOLERANCE or any widget's parameters changed."""
+        return not self.camera.close_to(other.camera, CAMERA_RELATIVE_TOLERANCE) or self.widgets != other.widgets
 
 
 class ViewParameterReader:
