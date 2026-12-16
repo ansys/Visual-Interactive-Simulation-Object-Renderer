@@ -205,9 +205,9 @@ def test_set_dark_theme_rejects_bad_payload(mock_server, area_cls):
 
 
 def test_server_ready_builds_handler_and_binds(mock_server, area_cls):
-    """When the server is ready, a JPEG scheduler and a view handler with
-    trame-rca's render on interaction off are built over the RCA window, the
-    handler is added to the area, and the bridge is bound to it."""
+    """When the server is ready, a JPEG scheduler at one quality and a view
+    handler with trame-rca's render on interaction off are built over the RCA
+    window, the handler is added to the area, and the bridge is bound to it."""
     rca_window = MagicMock(name="rca_window")
     bridge = MagicMock(name="bridge")
     _build(mock_server, rca_window=rca_window, bridge=bridge)
@@ -224,7 +224,7 @@ def test_server_ready_builds_handler_and_binds(mock_server, area_cls):
     scheduler_cls.assert_called_once_with(
         rca_window,
         target_fps=30.0,
-        interactive_quality=60,
+        interactive_quality=90,
         still_quality=90,
         rca_encoder="jpeg",
     )
