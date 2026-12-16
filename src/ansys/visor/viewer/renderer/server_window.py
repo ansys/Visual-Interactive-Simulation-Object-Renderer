@@ -21,6 +21,9 @@ render after every event is turned off, so a still click renders nothing.
 A forwarded batch that ends a gesture (a button release or a wheel step) has
 the renderer record and publish the pipeline camera, and record a dragged
 cross-section plane, once, in the same locked section, after the batch.
+
+A wheel event whose ``spinY`` sums several steps is forwarded as one unit step
+per whole step, so each step zooms.
 """
 
 from __future__ import annotations
@@ -43,6 +46,14 @@ GESTURE_END_EVENT_TYPES: frozenset[str] = frozenset(
 trame-rca drops a release with no matching press before it reaches the window,
 so each gesture forwards one release.
 """
+
+
+def unit_wheel_steps(event: dict) -> list[dict]:
+    """One MouseWheel per whole step of spinY, each spinY ±1 at the event's position; any other event, or a single step, unchanged."""
+    if event["type"] != "MouseWheel" or abs(event.get("spinY", 0)) < 2:
+        return [event]
+    sign = 1 if event["spinY"] > 0 else -1
+    return [{**event, "spinY": sign} for _ in range(round(abs(event["spinY"])))]
 
 
 class VisorRcaWindow:
@@ -143,14 +154,15 @@ class VisorRcaWindow:
         return needs_frame
 
     def _apply_deferred(self) -> None:
-        """Apply the last size, forward queued events in order, then record a gesture end once if any forwarded event ends one; caller holds the lock."""
+        """Apply the last size, forward queued events in order with summed wheel steps as unit steps, then record a gesture end once if any forwarded event ends one; caller holds the lock."""
         if self._pending_size is not None:
             self._renderer.set_viewport_size(*self._pending_size)
             self._renderer.set_pixel_scale(self._read_pixel_scale())
             self._pending_size = None
         events, self._pending_events = self._pending_events, []
         for event in events:
-            self._capture.process_interaction_event(event)
+            for step in unit_wheel_steps(event):
+                self._capture.process_interaction_event(step)
         if any(event["type"] in GESTURE_END_EVENT_TYPES for event in events):
             self._record_gesture_end()
 

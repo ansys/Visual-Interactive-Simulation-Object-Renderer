@@ -311,3 +311,20 @@ def test_busy_lock_defers_the_event_and_reschedules(window, capture, lock, resch
     with lock_held_by_another_thread(lock):
         window.process_interaction_event(EVENT_1)
     assert (capture.events, reschedule.count, requester.count) == ([], 1, 0)
+
+
+def test_summed_wheel_step_forwards_one_unit_step_per_step(window, capture):
+    window.process_interaction_event({"type": "MouseWheel", "x": 15, "y": 25, "spinY": 3, "ctrlKey": 1})
+    assert capture.events == [
+        {"type": "MouseWheel", "x": 15, "y": 25, "spinY": 1, "ctrlKey": 1},
+        {"type": "MouseWheel", "x": 15, "y": 25, "spinY": 1, "ctrlKey": 1},
+        {"type": "MouseWheel", "x": 15, "y": 25, "spinY": 1, "ctrlKey": 1},
+    ]
+
+
+def test_summed_backward_wheel_step_keeps_its_sign(window, capture):
+    window.process_interaction_event({"type": "MouseWheel", "x": 15, "y": 25, "spinY": -2, "ctrlKey": 0})
+    assert capture.events == [
+        {"type": "MouseWheel", "x": 15, "y": 25, "spinY": -1, "ctrlKey": 0},
+        {"type": "MouseWheel", "x": 15, "y": 25, "spinY": -1, "ctrlKey": 0},
+    ]
