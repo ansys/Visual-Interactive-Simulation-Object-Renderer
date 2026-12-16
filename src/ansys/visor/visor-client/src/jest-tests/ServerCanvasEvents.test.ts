@@ -4,7 +4,9 @@ import { ServerCanvas, type CanvasClick } from '../rca/ServerCanvas';
  * The server canvas forwards mouse and wheel input to its area as vtk-js
  * interaction events in element pixels with y measured up from the bottom,
  * drives the same VTK button local mode does for each held combination, and
- * reports a left click at one point as a click.
+ * reports a left click at one point as a click.  Moves and wheel steps are
+ * paced: while one is unanswered the next is held, a held move is replaced and
+ * held wheel steps are summed, and a button event sends the held one first.
  *
  * The element sits at (5, 10) and is 200 x 100, so a position that left out
  * the element's offset differs from one that kept it.  jsdom has no layout and
@@ -83,6 +85,24 @@ function sentTypes(session: ReturnType<typeof makeSession>): unknown[] {
     return sentEvents(session).map((event) => event.type);
 }
 
+/** Let every settled reply's handlers run. */
+function settle(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Dispatch one wheel step forward at client (15, 30). */
+function wheelForward(canvas: ServerCanvas) {
+    const event = new WheelEvent('wheel', {
+        deltaY: 120,
+        clientX: 15,
+        clientY: 30,
+        bubbles: true,
+        cancelable: true,
+    });
+    canvas.element.dispatchEvent(event);
+    return event;
+}
+
 describe('ServerCanvas events', () => {
     test('a left press with no button held sends a MouseMove, three releases, then the press with y flipped', () => {
         const { session, canvas } = makeCanvas();
@@ -149,13 +169,14 @@ describe('ServerCanvas events', () => {
         ]);
     });
 
-    test('mousemove is sent only while a button is held', () => {
+    test('mousemove is sent only while a button is held', async () => {
         const { session, canvas } = makeCanvas();
 
         mouse(canvas, 'mousemove', 0, 25, 40);
         expect(session.call).not.toHaveBeenCalled();
 
         mouse(canvas, 'mousedown', 0, 15, 30);
+        await settle();
         session.call.mockClear();
         mouse(canvas, 'mousemove', 0, 25, 40);
 
@@ -170,6 +191,94 @@ describe('ServerCanvas events', () => {
                 altKey: false,
                 shiftKey: false,
             },
+        ]);
+    });
+
+    test('drag moves made while a move is unanswered are sent as the latest one', async () => {
+        const { session, canvas } = makeCanvas();
+        mouse(canvas, 'mousedown', 0, 15, 30);
+        session.call.mockClear();
+
+        mouse(canvas, 'mousemove', 0, 25, 40);
+        mouse(canvas, 'mousemove', 0, 35, 50);
+        await settle();
+
+        expect(sentEvents(session)).toEqual([
+            {
+                type: 'MouseMove',
+                x: 30,
+                y: 60,
+                w: 200,
+                h: 100,
+                ctrlKey: false,
+                altKey: false,
+                shiftKey: false,
+            },
+        ]);
+    });
+
+    test('mouseup sends the held move before the releases', () => {
+        const { session, canvas } = makeCanvas();
+        mouse(canvas, 'mousedown', 0, 15, 30);
+        session.call.mockClear();
+        mouse(canvas, 'mousemove', 0, 25, 40);
+
+        mouse(canvas, 'mouseup', 0, 25, 40);
+
+        expect(sentTypes(session)).toEqual([
+            'MouseMove',
+            'LeftButtonRelease',
+            'MiddleButtonRelease',
+            'RightButtonRelease',
+        ]);
+    });
+
+    test('mouseout sends the held move before the release', () => {
+        const { session, canvas } = makeCanvas();
+        mouse(canvas, 'mousedown', 0, 15, 30);
+        session.call.mockClear();
+        mouse(canvas, 'mousemove', 0, 25, 40);
+
+        mouse(canvas, 'mouseout', 0, 25, 40);
+
+        expect(sentTypes(session)).toEqual(['MouseMove', 'LeftButtonRelease']);
+    });
+
+    test('wheel steps made while a step is unanswered are sent as one summed step', async () => {
+        const { session, canvas } = makeCanvas();
+
+        wheelForward(canvas);
+        wheelForward(canvas);
+        wheelForward(canvas);
+        await settle();
+
+        expect(sentEvents(session).map((event) => event.spinY)).toEqual([1, 2]);
+    });
+
+    test('events reach a session whose call reads this', () => {
+        class ThisReadingSession {
+            readonly received: string[] = [];
+            call(_method: string, args: unknown[]): Promise<unknown> {
+                this.received.push((args[2] as { type: string }).type);
+                return Promise.resolve(undefined);
+            }
+            subscribe() {
+                return { unsubscribe: () => undefined };
+            }
+        }
+        const session = new ThisReadingSession();
+        const canvas = new ServerCanvas(session, 'view');
+        canvas.element.getBoundingClientRect = () =>
+            ({ left: 5, top: 10, width: 200, height: 100 }) as DOMRect;
+
+        mouse(canvas, 'mousedown', 0, 15, 30);
+
+        expect(session.received).toEqual([
+            'MouseMove',
+            'LeftButtonRelease',
+            'MiddleButtonRelease',
+            'RightButtonRelease',
+            'LeftButtonPress',
         ]);
     });
 
