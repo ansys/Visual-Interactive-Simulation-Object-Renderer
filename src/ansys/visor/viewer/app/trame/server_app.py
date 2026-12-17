@@ -50,8 +50,9 @@ class SetDarkThemePayload(BaseModel):
 class ServerApp(SceneTriggerApp):
     """Serves the scene triggers, part and geometry picking and the streamed view for server-side rendering."""
 
-    INTERACTIVE_QUALITY: int = 60
-    """JPEG quality of frames streamed while the scene changes."""
+    INTERACTIVE_QUALITY: int = 90
+    """JPEG quality of every streamed frame; equal to STILL_QUALITY, so an unchanged scene is never rendered again
+    to re-encode it."""
 
     STILL_QUALITY: int = 90
     """JPEG quality of the frame re-rendered once changes stop; equal to INTERACTIVE_QUALITY, none is re-rendered."""
