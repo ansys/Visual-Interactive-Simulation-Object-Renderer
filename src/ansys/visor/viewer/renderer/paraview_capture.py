@@ -3,10 +3,11 @@ ParaviewCapture
 ===============
 trame-rca capture over a ParaView view's client-side render window.
 
-The base area renders the raw window before each capture.  Rendering through
-the session instead renders the view proxy, so pvserver renders and
-composites the frame the window then holds.  Writes held back until the
-frame are made first.
+The base area renders the raw window before each capture.  Drawing through
+the renderer instead renders the view proxy, so pvserver renders and
+composites the frame the window then holds.  The renderer makes the writes
+held back until the frame first, and renders interactively or still as it
+was last told.
 """
 
 from __future__ import annotations
@@ -18,20 +19,18 @@ from trame_rca.rca import VtkRemoteControlledArea
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ansys.visor.viewer.renderer.paraview_session import ParaviewSession
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
 
 class ParaviewCapture(VtkRemoteControlledArea):
     """trame-rca area over the view's client-side render window that renders through ParaView."""
 
-    def __init__(self, session: ParaviewSession, before_render: Callable[[], None]) -> None:
-        """Capture session.render_window; before_render makes the writes held back until the frame."""
-        super().__init__(session.render_window)
-        self._session = session
-        self._before_render = before_render
+    def __init__(self, render_window: vtkRenderWindow, draw_frame: Callable[[], None]) -> None:
+        """Capture render_window; draw_frame renders the view so pvserver renders the frame."""
+        super().__init__(render_window)
+        self._draw_frame = draw_frame
 
     def _render(self) -> None:
-        """Make the held-back writes, then render the view through the session so pvserver renders the frame."""
+        """Draw the frame through draw_frame, timed as trame-rca's render."""
         with self._timer_render:
-            self._before_render()
-            self._session.render()
+            self._draw_frame()

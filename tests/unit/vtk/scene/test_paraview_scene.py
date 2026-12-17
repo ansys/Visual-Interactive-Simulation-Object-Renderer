@@ -51,6 +51,7 @@ class _FakeSession:
         self.deleted: list[object] = []
         self.backgrounds: list[tuple[float, float, float]] = []
         self.render_count = 0
+        self.interactive_render_count = 0
 
     def open(self, path):
         self.opened.append(path)
@@ -113,6 +114,9 @@ class _FakeSession:
 
     def render(self):
         self.render_count += 1
+
+    def render_interactive(self):
+        self.interactive_render_count += 1
 
 
 class _RecordingBridge:
@@ -429,3 +433,9 @@ def test_the_capture_writes_held_block_changes_before_it_renders(scene, session)
 
     flushed = [name for name, _ in session.writes[before:]]
     assert (held, "BlockSelectors" in flushed, flushed[-1]) == ([[]], True, "render")
+
+
+def test_the_capture_draws_through_the_renderer(scene, session):
+    scene._renderer.enter_interactive_rendering()
+    scene.rca_window._capture._render()
+    assert (session.interactive_render_count, session.render_count) == (1, 0)

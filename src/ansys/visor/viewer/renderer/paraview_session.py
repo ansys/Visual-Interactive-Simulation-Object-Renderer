@@ -3,11 +3,11 @@ ParaView session
 ================
 The ``paraview.simple`` operations Visor uses, behind one seam.
 
-:class:`ParaviewSession` is what :class:`ParaviewRenderer` and
-:class:`ParaviewCapture` program against, so both are testable without
-ParaView.  :class:`PvSimpleSession` implements it over ``paraview.simple`` and
-is the only module that imports ``paraview``; it imports inside its
-constructor, so importing this module never imports ParaView.
+:class:`ParaviewSession` is what :class:`ParaviewRenderer` programs against,
+so it is testable without ParaView.  :class:`PvSimpleSession` implements it
+over ``paraview.simple`` and is the only module that imports ``paraview``; it
+imports inside its constructor, so importing this module never imports
+ParaView.
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ class ParaviewSession(Protocol):
         """Set ViewSize."""
 
     def render(self) -> None:
-        """Render(view): only the capture path calls this."""
+        """Render(view): only ParaviewRenderer.draw_frame calls this."""
 
     def render_interactive(self) -> None:
         """InteractiveRender(view): ParaView renders at its interactive level of detail and image reduction."""
@@ -391,7 +391,7 @@ class PvSimpleSession:
         self._view.ViewSize = [width, height]
 
     def render(self) -> None:
-        """Render(view): only the capture path calls this."""
+        """Render(view): only ParaviewRenderer.draw_frame calls this."""
         self._simple.Render(self._view)
 
     def render_interactive(self) -> None:

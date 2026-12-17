@@ -14,7 +14,8 @@ properties.  Each leaf of a composite dataset is one part, written through the
 representation's per-block properties under the leaf's selector.  Those
 per-block lists, and the source's block selection, are written at the next
 frame, once each, however many parts changed since the last one; the capture
-calls :meth:`ParaviewRenderer.flush_writes` before it renders.  Parts
+draws through :meth:`ParaviewRenderer.draw_frame`, which calls
+:meth:`ParaviewRenderer.flush_writes` before it renders.  Parts
 coloured by a variable share one colour map per :class:`ColorMapKey`.
 
 Selecting a block writes nothing to its representation: rewriting a
