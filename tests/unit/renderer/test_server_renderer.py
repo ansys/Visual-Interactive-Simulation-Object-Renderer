@@ -231,6 +231,8 @@ def test_never_renders(requester, publisher):
     r.update_bounds(PART_BOUNDS)
     r.update_actor_count(1)
     r.set_viewport_size(64, 48)
+    r.enter_interactive_rendering()
+    r.leave_interactive_rendering()
     r.pick_part_at(32, 24)
     r.pick_geometry_at(32, 24, "vertex")
     r.render()

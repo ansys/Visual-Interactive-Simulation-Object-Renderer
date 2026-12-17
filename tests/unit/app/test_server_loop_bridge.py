@@ -172,3 +172,14 @@ def test_bind_requests_one_frame(runner, handler):
     runner.callbacks[0]()
     assert handler.count == 1
 
+
+def test_call_later_hands_the_delay_and_callback_to_the_runner(runner):
+    bridge = ServerLoopBridge(runner)
+
+    def callback() -> None:
+        pass
+
+    bridge.call_later(0.5, callback)
+
+    assert runner.records == [(0.5, callback)]
+

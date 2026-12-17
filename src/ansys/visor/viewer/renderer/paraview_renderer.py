@@ -14,7 +14,8 @@ properties.  Each leaf of a composite dataset is one part, written through the
 representation's per-block properties under the leaf's selector.  Those
 per-block lists, and the source's block selection, are written at the next
 frame, once each, however many parts changed since the last one; the capture
-calls :meth:`ParaviewRenderer.flush_writes` before it renders.  Parts
+draws through :meth:`ParaviewRenderer.draw_frame`, which calls
+:meth:`ParaviewRenderer.flush_writes` before it renders.  Parts
 coloured by a variable share one colour map per :class:`ColorMapKey`.
 
 Selecting a block writes nothing to its representation: rewriting a
@@ -716,6 +717,9 @@ class ParaviewRenderer(IRenderer):
         self._bounds: list[float] | None = None
         self._actor_count = 0
         self._background_rgb = background_rgb
+        self._interactive = False
+        self._lod_stale = False
+        self._arm_lod_warm: Callable[[], None] | None = None
         self._session.set_background(background_rgb)
 
     # ------------------------------------------------------------------
@@ -1057,6 +1061,53 @@ class ParaviewRenderer(IRenderer):
 
     def record_cross_section_plane(self) -> None:
         """Nothing: no plane widget."""
+
+    def enter_interactive_rendering(self) -> None:
+        """Draw the frames that follow with an interactive render."""
+        self._interactive = True
+
+    def leave_interactive_rendering(self) -> None:
+        """Draw the frames that follow with a still render."""
+        self._interactive = False
+
+    def draw_frame(self) -> None:
+        """Make the held-back writes, then render the view through the session, interactively or still as last entered.
+
+        A still render that updates the view leaves the LOD geometry out of
+        date until the next interactive render rebuilds it; such a frame
+        marks the LOD stale and calls the bound warm-up arm.  An interactive
+        render rebuilds a stale LOD, so it clears the mark.
+        """
+        self.flush_writes()
+        if self._interactive:
+            self._session.render_interactive()
+            self._lod_stale = False
+            return
+        updates = self._session.needs_update()
+        self._session.render()
+        if updates:
+            self._lod_stale = True
+            if self._arm_lod_warm is not None:
+                self._arm_lod_warm()
+
+    def bind_lod_warm(self, arm: Callable[[], None]) -> None:
+        """Bind, once, what a still frame that leaves the LOD stale calls; a second bind raises."""
+        if self._arm_lod_warm is not None:
+            raise RuntimeError("the LOD warm-up arm is already bound")
+        self._arm_lod_warm = arm
+
+    def warm_lod(self) -> None:
+        """Rebuild a stale LOD with an interactive render whose image is not captured; nothing when the LOD is current or during a gesture.
+
+        The held-back writes are made first, so the render updates the view
+        with them and the next still frame does not mark the LOD stale again.
+        Caller holds the scene lock.
+        """
+        if not self._lod_stale or self._interactive:
+            return
+        self.flush_writes()
+        self._session.render_interactive()
+        self._lod_stale = False
 
     @property
     def background_rgb(self) -> tuple[float, float, float]:

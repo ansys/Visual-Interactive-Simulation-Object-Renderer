@@ -24,6 +24,11 @@ cross-section plane, once, in the same locked section, after the batch.
 
 A wheel event whose ``spinY`` sums several steps is forwarded as one unit step
 per whole step, so each step zooms.
+
+The first forwarded batch of a gesture that changes the view parameters, and
+does not end the gesture, has the renderer enter interactive rendering; the
+batch that ends the gesture has it leave, before the frame that batch is
+captured in.  A wheel batch ends its gesture, so it never enters.
 """
 
 from __future__ import annotations
@@ -70,6 +75,7 @@ class VisorRcaWindow:
     _pixel_scale_source: Callable[[], float] | None
     _pending_events: list[dict]
     _gesture_changed: bool
+    _interactive: bool
     _last_frame: tuple[NDArray, int, int] | None
 
     def __init__(
@@ -93,6 +99,7 @@ class VisorRcaWindow:
         self._pixel_scale_source = None
         self._pending_events = []
         self._gesture_changed = False
+        self._interactive = False
         self._last_frame = None
 
     def bind_pixel_scale(self, source: Callable[[], float]) -> None:
@@ -131,6 +138,11 @@ class VisorRcaWindow:
         self._pending_size = (width, height)
         self._last_size = (width, height)
 
+    @property
+    def is_idle(self) -> bool:
+        """True when no event or size waits to be applied and no gesture is rendering interactively."""
+        return not self._pending_events and self._pending_size is None and not self._interactive
+
     def process_interaction_event(self, event: dict) -> None:
         """Queue the event and, when the lock is free, forward the queue now and request a frame only when the view changed; when it is busy, ask for a retry frame, which forwards it."""
         self._pending_events.append(event)
@@ -144,14 +156,25 @@ class VisorRcaWindow:
             self._vtk_lock.release()
 
     def _apply_deferred_and_compare(self) -> bool:
-        """Read the view parameters, apply deferred work, read them again; True when they differ, or at a gesture end after a changed batch; caller holds the lock."""
+        """Read the view parameters, apply deferred work, read them again, then enter or leave interactive rendering; True when they differ, or at a gesture end after a changed batch; caller holds the lock."""
         ends_gesture = any(event["type"] in GESTURE_END_EVENT_TYPES for event in self._pending_events)
         before = self._view_parameter_reader.read()
         self._apply_deferred()
         changed = self._view_parameter_reader.read().differs_from(before)
+        self._track_interactive_rendering(changed, ends_gesture)
         needs_frame = changed or (ends_gesture and self._gesture_changed)
         self._gesture_changed = (self._gesture_changed or changed) and not ends_gesture
         return needs_frame
+
+    def _track_interactive_rendering(self, changed: bool, ends_gesture: bool) -> None:
+        """Enter interactive rendering at the first view change of a gesture and leave it at the gesture end; caller holds the lock."""
+        if ends_gesture:
+            if self._interactive:
+                self._renderer.leave_interactive_rendering()
+                self._interactive = False
+        elif changed and not self._interactive:
+            self._renderer.enter_interactive_rendering()
+            self._interactive = True
 
     def _apply_deferred(self) -> None:
         """Apply the last size, forward queued events in order with summed wheel steps as unit steps, then record a gesture end once if any forwarded event ends one; caller holds the lock."""

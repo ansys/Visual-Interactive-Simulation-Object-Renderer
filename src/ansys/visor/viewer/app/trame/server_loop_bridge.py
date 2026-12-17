@@ -11,11 +11,15 @@ so a frame request from a caller thread is handed to the loop through the
 from __future__ import annotations
 
 import threading
+from typing import TYPE_CHECKING
 
 from trame_rca.view_adapter import RcaViewAdapter
 
 from ansys.visor.viewer.app.trame.async_runner import AsyncRunner
 from ansys.visor.viewer.renderer.streamed_protocols import FrameRequester
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class ServerLoopBridge(FrameRequester):
@@ -70,4 +74,8 @@ class ServerLoopBridge(FrameRequester):
         """Clear the pending mark, then schedule a render."""
         self._retry_pending = False
         self._view_handler.schedule_render()
+
+    def call_later(self, delay_s: float, callback: Callable[[], None]) -> None:
+        """Run callback on the loop thread after delay_s seconds; safe from any thread."""
+        self._async_runner.call_later(delay_s, callback)
 

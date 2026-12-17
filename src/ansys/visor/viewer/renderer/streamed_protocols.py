@@ -69,3 +69,9 @@ class RcaRenderTarget(Protocol):
 
     def record_cross_section_plane(self) -> None:
         """Record and publish a dragged plane after a gesture; caller holds the lock."""
+
+    def enter_interactive_rendering(self) -> None:
+        """Render the frames that follow at interactive cost until leave_interactive_rendering; caller holds the scene lock."""
+
+    def leave_interactive_rendering(self) -> None:
+        """Render the frames that follow at full cost; caller holds the scene lock."""
