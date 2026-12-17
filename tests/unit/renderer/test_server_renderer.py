@@ -517,3 +517,97 @@ def test_pick_geometry_in_view_reaches_a_line_within_the_radius(requester, publi
 
     assert r.pick_geometry_in_view(view, 300, 200 + offset, "edge") == expected
 
+
+# ---------------------------------------------------------------------------
+# Level of detail during a gesture
+# ---------------------------------------------------------------------------
+
+
+class _MapperRecordingPicker:
+    """Records, at each pick, whether the part's actor draws its full mapper; finds nothing."""
+
+    def __init__(self, pipe) -> None:
+        self._pipe = pipe
+        self.seen_full: list[bool] = []
+
+    def _record(self) -> None:
+        self.seen_full.append(self._pipe.actor.GetMapper() is self._pipe.mapper)
+
+    def pick_part(self, request):
+        self._record()
+        return None
+
+    def pick_cell(self, request):
+        self._record()
+        return None
+
+
+@pytest.mark.parametrize(
+    "pick",
+    [
+        lambda r: r.pick_part_at(150, 150),
+        lambda r: r.pick_geometry_at(150, 150, "vertex"),
+    ],
+    ids=["pick_part_at", "pick_geometry_at"],
+)
+def test_a_pick_at_lod_runs_on_the_full_mapper(renderer, monkeypatch, pick):
+    pipe = renderer._pipelines[PART_NODE_ID]
+    picker = _MapperRecordingPicker(pipe)
+    monkeypatch.setattr(renderer, "_window_picker", lambda: picker)
+    renderer.warm_lod()
+    renderer.enter_interactive_rendering()
+
+    pick(renderer)
+
+    lod_mapper = renderer._level_of_detail.part(PART_NODE_ID).lod_mapper
+    assert (picker.seen_full, pipe.actor.GetMapper() is lod_mapper) == ([True], True)
+
+
+def test_a_colour_written_at_lod_reaches_the_lod_mapper(renderer):
+    renderer.warm_lod()
+    renderer.enter_interactive_rendering()
+
+    renderer.apply_color_variable(PART_NODE_ID, VisorVtkVariableType.POINT, "Normals", -1, 0.0, 0.5)
+
+    assert renderer._level_of_detail.part(PART_NODE_ID).lod_mapper.GetScalarRange() == (0.0, 0.5)
+
+
+def test_leave_draws_the_full_mapper(renderer):
+    pipe = renderer._pipelines[PART_NODE_ID]
+    renderer.warm_lod()
+    renderer.enter_interactive_rendering()
+
+    renderer.leave_interactive_rendering()
+
+    assert pipe.actor.GetMapper() is pipe.mapper
+
+
+def test_deregister_node_stops_tracking_the_lod(renderer):
+    renderer.deregister_node(PART_NODE_ID)
+
+    with pytest.raises(KeyError):
+        renderer._level_of_detail.part(PART_NODE_ID)
+
+
+@pytest.mark.parametrize(
+    ("warm_first", "expected_arms"),
+    [(False, 1), (True, 0)],
+    ids=["stale", "current"],
+)
+def test_enter_arms_only_for_a_stale_part(renderer, warm_first, expected_arms):
+    arms: list[int] = []
+    renderer.bind_lod_warm(lambda: arms.append(1))
+    if warm_first:
+        renderer.warm_lod()
+
+    renderer.enter_interactive_rendering()
+
+    assert len(arms) == expected_arms
+
+
+def test_bind_lod_warm_twice_raises(renderer):
+    renderer.bind_lod_warm(lambda: None)
+
+    with pytest.raises(RuntimeError):
+        renderer.bind_lod_warm(lambda: None)
+
