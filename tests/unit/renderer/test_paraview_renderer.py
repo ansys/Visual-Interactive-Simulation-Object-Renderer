@@ -31,6 +31,7 @@ class _FakeSession:
         self.render_window = object()
         self.reported_points = point_count
         self.render_count = 0
+        self.renders: list[str] = []
         self.writes: list[tuple[object, str, object]] = []
         self.opened: list[str] = []
         self.deleted: list[object] = []
@@ -110,6 +111,10 @@ class _FakeSession:
 
     def render(self):
         self.render_count += 1
+        self.renders.append("still")
+
+    def render_interactive(self):
+        self.renders.append("interactive")
 
 
 class _CountingFrameRequester:
@@ -733,3 +738,45 @@ def test_record_pipeline_camera_rotates_about_the_focal_point_a_gesture_left():
     renderer.record_pipeline_camera()
 
     assert session.centers == [[5.0, 6.0, 7.0]]
+
+
+def test_draw_frame_renders_interactively_only_between_enter_and_leave():
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+
+    renderer.draw_frame()
+    renderer.enter_interactive_rendering()
+    renderer.draw_frame()
+    renderer.leave_interactive_rendering()
+    renderer.draw_frame()
+
+    assert session.renders == ["still", "interactive", "still"]
+
+
+@pytest.mark.parametrize("interactive", [False, True], ids=["still", "interactive"])
+def test_draw_frame_makes_held_back_writes_before_it_renders(interactive):
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+    _register_wing_and_rib(renderer)
+    renderer.flush_writes()
+    session.writes.clear()
+    seen: list[list] = []
+    session.render = lambda: seen.append(list(session.writes))
+    session.render_interactive = lambda: seen.append(list(session.writes))
+    renderer.apply_visibility(2, False)
+    if interactive:
+        renderer.enter_interactive_rendering()
+
+    renderer.draw_frame()
+
+    assert seen == [[(session.reps[0], "BlockSelectors", ["/Root/wing"])]]
+
+
+def test_interactive_rendering_hooks_request_no_frame_and_never_render():
+    session = _FakeSession()
+    renderer, requester = _renderer(session)
+
+    renderer.enter_interactive_rendering()
+    renderer.leave_interactive_rendering()
+
+    assert (requester.count, session.renders) == (0, [])

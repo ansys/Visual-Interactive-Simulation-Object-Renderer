@@ -122,6 +122,12 @@ class ServerRenderer(VtkPipelineRenderer):
         self._write_cross_section(list(plane.GetOrigin()), list(plane.GetNormal()))
         self._publish_cross_section_record()
 
+    def enter_interactive_rendering(self) -> None:
+        """Nothing: the window renders every frame the same way."""
+
+    def leave_interactive_rendering(self) -> None:
+        """Nothing: the window renders every frame the same way."""
+
     # ------------------------------------------------------------------
     # IRenderer: wire contract
     # ------------------------------------------------------------------

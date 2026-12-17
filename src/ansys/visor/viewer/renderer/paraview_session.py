@@ -41,6 +41,9 @@ PVSERVER_CONNECT_TIMEOUT_S: int = 10
 REMOTE_RENDER_THRESHOLD_MB: float = 0.0
 """Geometry size above which the view renders on pvserver; 0 renders every frame there."""
 
+LOD_THRESHOLD_MB: float = 0.0
+"""Geometry size above which an interactive render draws ParaView's LOD geometry; 0 draws it at every size."""
+
 SELECTED_DEPTH_BIAS: float = 1e-4
 """Clip-space depth by which a representation drawn over coincident surfaces is pulled towards the camera.
 
@@ -127,12 +130,15 @@ class ParaviewSession(Protocol):
     def render(self) -> None:
         """Render(view): only the capture path calls this."""
 
+    def render_interactive(self) -> None:
+        """InteractiveRender(view): ParaView renders at its interactive level of detail and image reduction."""
+
 
 class PvSimpleSession:
     """ParaviewSession over paraview.simple; connects on construction."""
 
     def __init__(self, pvserver: PvserverAddress) -> None:
-        """Connect to pvserver, create the render view, set RemoteRenderThreshold 0, stop interaction from rendering and draw the client-side window offscreen; raise PvserverConnectionError naming the address.
+        """Connect to pvserver, create the render view, set LODThreshold and RemoteRenderThreshold 0, stop interaction from rendering and draw the client-side window offscreen; raise PvserverConnectionError naming the address.
 
         ``Connect`` does not raise on an unreachable server: it retries for
         its timeout and returns ``None``.  The timeout is passed explicitly so
@@ -157,6 +163,8 @@ class PvSimpleSession:
         if connection is None:
             raise PvserverConnectionError(f"Could not connect to pvserver at {pvserver}")
         self._view = simple.CreateView("RenderView")
+        self._view.LODThreshold = LOD_THRESHOLD_MB
+        logger.info("LODThreshold set to %s", self._view.LODThreshold)
         self._view.RemoteRenderThreshold = REMOTE_RENDER_THRESHOLD_MB
         logger.info("RemoteRenderThreshold set to %s", self._view.RemoteRenderThreshold)
         self._view.EnableRenderOnInteraction = 0
@@ -385,3 +393,11 @@ class PvSimpleSession:
     def render(self) -> None:
         """Render(view): only the capture path calls this."""
         self._simple.Render(self._view)
+
+    def render_interactive(self) -> None:
+        """InteractiveRender(view): ParaView renders at its interactive level of detail and image reduction.
+
+        Unlike ``Render``, this neither makes an interactor nor resets the
+        camera on a first render; a still render has always come first.
+        """
+        self._view.InteractiveRender()

@@ -716,6 +716,7 @@ class ParaviewRenderer(IRenderer):
         self._bounds: list[float] | None = None
         self._actor_count = 0
         self._background_rgb = background_rgb
+        self._interactive = False
         self._session.set_background(background_rgb)
 
     # ------------------------------------------------------------------
@@ -1057,6 +1058,22 @@ class ParaviewRenderer(IRenderer):
 
     def record_cross_section_plane(self) -> None:
         """Nothing: no plane widget."""
+
+    def enter_interactive_rendering(self) -> None:
+        """Draw the frames that follow with an interactive render."""
+        self._interactive = True
+
+    def leave_interactive_rendering(self) -> None:
+        """Draw the frames that follow with a still render."""
+        self._interactive = False
+
+    def draw_frame(self) -> None:
+        """Make the held-back writes, then render the view through the session, interactively or still as last entered."""
+        self.flush_writes()
+        if self._interactive:
+            self._session.render_interactive()
+        else:
+            self._session.render()
 
     @property
     def background_rgb(self) -> tuple[float, float, float]:

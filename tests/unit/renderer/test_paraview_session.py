@@ -53,6 +53,7 @@ class _FakeView:
 
     def __init__(self) -> None:
         self.RemoteRenderThreshold = 20.0
+        self.LODThreshold = 20.0
         self.EnableRenderOnInteraction = 1
         self.window = _FakeWindow()
 
@@ -83,6 +84,17 @@ def test_init_writes_remote_render_threshold_zero_and_logs_it(monkeypatch):
     assert simple.view.RemoteRenderThreshold == 0.0
     fmt, *args = log.info.call_args.args
     assert fmt % tuple(args) == "RemoteRenderThreshold set to 0.0"
+
+
+def test_init_writes_lod_threshold_zero_and_logs_it(monkeypatch):
+    """An interactive render draws LOD geometry at every size; ParaView's default of 20 MB skips smaller geometry."""
+    simple = _install_fake_simple(monkeypatch, connection=object())
+
+    with patch("ansys.visor.viewer.renderer.paraview_session.logger") as log:
+        PvSimpleSession(PvserverAddress(host="localhost", port=11111))
+
+    logged = [call.args[0] % tuple(call.args[1:]) for call in log.info.call_args_list]
+    assert (simple.view.LODThreshold, "LODThreshold set to 0.0" in logged) == (0.0, True)
 
 
 def test_init_draws_the_client_side_window_offscreen(monkeypatch):
@@ -121,6 +133,17 @@ def test_show_turns_off_interpolate_scalars_before_mapping(monkeypatch):
     simple.Show = lambda source, view: SimpleNamespace(InterpolateScalarsBeforeMapping=1)
 
     assert session.show(object()).InterpolateScalarsBeforeMapping == 0
+
+
+def test_render_interactive_renders_the_view_interactively(monkeypatch):
+    simple, session = _session(monkeypatch)
+    calls = []
+    simple.view.InteractiveRender = lambda: calls.append("interactive")
+    simple.Render = lambda view: calls.append("still")
+
+    session.render_interactive()
+
+    assert calls == ["interactive"]
 
 
 def test_block_point_count_reads_the_blocks_hierarchy_subset(monkeypatch):
