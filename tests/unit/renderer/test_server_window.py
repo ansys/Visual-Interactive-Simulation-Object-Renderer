@@ -373,3 +373,31 @@ def test_a_release_forwarded_by_a_frame_leaves_before_that_capture(window, captu
             window.process_interaction_event(EVENT_3)
         window.img_cols_rows
     assert log == ["enter", "leave", "capture"]
+
+
+def test_a_new_window_is_idle(window):
+    assert window.is_idle is True
+
+
+def test_a_deferred_event_makes_the_window_busy_until_forwarded(window, lock):
+    with lock_held_by_another_thread(lock):
+        window.process_interaction_event(EVENT_1)
+    assert window.is_idle is False
+    window.img_cols_rows
+    assert window.is_idle is True
+
+
+def test_a_pending_size_makes_the_window_busy_until_applied(window):
+    window.process_resize_event(64, 48)
+    assert window.is_idle is False
+    window.img_cols_rows
+    assert window.is_idle is True
+
+
+def test_a_drag_makes_the_window_busy_until_its_release(window, capture, renderer):
+    capture.on_event = _dolly_on_move(renderer)
+    window.process_interaction_event(EVENT_1)
+    window.process_interaction_event(EVENT_2)
+    assert window.is_idle is False
+    window.process_interaction_event(EVENT_3)
+    assert window.is_idle is True

@@ -718,6 +718,8 @@ class ParaviewRenderer(IRenderer):
         self._actor_count = 0
         self._background_rgb = background_rgb
         self._interactive = False
+        self._lod_stale = False
+        self._arm_lod_warm: Callable[[], None] | None = None
         self._session.set_background(background_rgb)
 
     # ------------------------------------------------------------------
@@ -1069,12 +1071,43 @@ class ParaviewRenderer(IRenderer):
         self._interactive = False
 
     def draw_frame(self) -> None:
-        """Make the held-back writes, then render the view through the session, interactively or still as last entered."""
+        """Make the held-back writes, then render the view through the session, interactively or still as last entered.
+
+        A still render that updates the view leaves the LOD geometry out of
+        date until the next interactive render rebuilds it; such a frame
+        marks the LOD stale and calls the bound warm-up arm.  An interactive
+        render rebuilds a stale LOD, so it clears the mark.
+        """
         self.flush_writes()
         if self._interactive:
             self._session.render_interactive()
-        else:
-            self._session.render()
+            self._lod_stale = False
+            return
+        updates = self._session.needs_update()
+        self._session.render()
+        if updates:
+            self._lod_stale = True
+            if self._arm_lod_warm is not None:
+                self._arm_lod_warm()
+
+    def bind_lod_warm(self, arm: Callable[[], None]) -> None:
+        """Bind, once, what a still frame that leaves the LOD stale calls; a second bind raises."""
+        if self._arm_lod_warm is not None:
+            raise RuntimeError("the LOD warm-up arm is already bound")
+        self._arm_lod_warm = arm
+
+    def warm_lod(self) -> None:
+        """Rebuild a stale LOD with an interactive render whose image is not captured; nothing when the LOD is current or during a gesture.
+
+        The held-back writes are made first, so the render updates the view
+        with them and the next still frame does not mark the LOD stale again.
+        Caller holds the scene lock.
+        """
+        if not self._lod_stale or self._interactive:
+            return
+        self.flush_writes()
+        self._session.render_interactive()
+        self._lod_stale = False
 
     @property
     def background_rgb(self) -> tuple[float, float, float]:

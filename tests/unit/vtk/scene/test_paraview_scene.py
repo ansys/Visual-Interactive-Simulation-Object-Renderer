@@ -52,7 +52,10 @@ class _FakeSession:
         self.backgrounds: list[tuple[float, float, float]] = []
         self.render_count = 0
         self.interactive_render_count = 0
+        self.stale = False
 
+    def needs_update(self):
+        return self.stale
     def open(self, path):
         self.opened.append(path)
         return SimpleNamespace(path=path)
@@ -120,17 +123,21 @@ class _FakeSession:
 
 
 class _RecordingBridge:
-    """Counts frame requests and retries."""
+    """Counts frame requests and retries; records delayed calls without running them."""
 
     def __init__(self) -> None:
         self.request_count = 0
         self.retry_count = 0
+        self.later: list[tuple[float, object]] = []
 
     def request_frame(self) -> None:
         self.request_count += 1
 
     def retry_frame(self) -> None:
         self.retry_count += 1
+
+    def call_later(self, delay_s, callback) -> None:
+        self.later.append((delay_s, callback))
 
 
 def _triangle_points() -> vtkPolyData:
@@ -439,3 +446,63 @@ def test_the_capture_draws_through_the_renderer(scene, session):
     scene._renderer.enter_interactive_rendering()
     scene.rca_window._capture._render()
     assert (session.interactive_render_count, session.render_count) == (1, 0)
+
+
+# ---------------------------------------------------------------------------
+# LOD warm-up
+# ---------------------------------------------------------------------------
+
+
+def _stale_still_frame(scene, session) -> None:
+    session.stale = True
+    scene._renderer.draw_frame()
+    session.stale = False
+
+
+def test_a_still_frame_that_leaves_the_lod_stale_arms_one_warm_up(scene, session, bridge):
+    _stale_still_frame(scene, session)
+    assert [delay for delay, _ in bridge.later] == [0.5]
+
+
+def test_a_still_frame_that_leaves_the_lod_current_arms_nothing(scene, session, bridge):
+    scene._renderer.draw_frame()
+    assert bridge.later == []
+
+
+def test_an_idle_warm_up_rebuilds_the_lod_once(scene, session, bridge):
+    _stale_still_frame(scene, session)
+    _, fire = bridge.later[0]
+
+    fire()
+
+    assert (session.interactive_render_count, len(bridge.later)) == (1, 1)
+
+
+def test_a_warm_up_with_the_lock_held_elsewhere_arms_again_without_rendering(scene, session, bridge):
+    _stale_still_frame(scene, session)
+    _, fire = bridge.later[0]
+
+    with lock_held_by_another_thread(scene._vtk_lock):
+        fire()
+
+    assert (session.interactive_render_count, len(bridge.later)) == (0, 2)
+
+
+def test_a_warm_up_with_the_window_busy_arms_again_without_rendering(scene, session, bridge):
+    _stale_still_frame(scene, session)
+    _, fire = bridge.later[0]
+    scene.rca_window.process_resize_event(64, 48)
+
+    fire()
+
+    assert (session.interactive_render_count, len(bridge.later)) == (0, 2)
+
+
+def test_a_superseded_warm_up_does_nothing(scene, session, bridge):
+    _stale_still_frame(scene, session)
+    _stale_still_frame(scene, session)
+    _, first = bridge.later[0]
+
+    first()
+
+    assert (session.interactive_render_count, len(bridge.later)) == (0, 2)

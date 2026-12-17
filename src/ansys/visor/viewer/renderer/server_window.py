@@ -138,6 +138,11 @@ class VisorRcaWindow:
         self._pending_size = (width, height)
         self._last_size = (width, height)
 
+    @property
+    def is_idle(self) -> bool:
+        """True when no event or size waits to be applied and no gesture is rendering interactively."""
+        return not self._pending_events and self._pending_size is None and not self._interactive
+
     def process_interaction_event(self, event: dict) -> None:
         """Queue the event and, when the lock is free, forward the queue now and request a frame only when the view changed; when it is busy, ask for a retry frame, which forwards it."""
         self._pending_events.append(event)

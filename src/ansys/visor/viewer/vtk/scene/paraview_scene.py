@@ -8,6 +8,12 @@ Each dataset is read locally for the scene graph and opened again on pvserver
 from the same file, under a key this scene assigns.  Removing the dataset
 deletes its pvserver source.  Picking is not supported: both picks log a
 warning and return nothing.
+
+A still frame that leaves ParaView's LOD geometry out of date arms a warm-up:
+:data:`LOD_WARM_IDLE_S` after the last such arm, when the scene lock is free
+and the window is idle, the renderer rebuilds the LOD, so the next gesture's
+first interactive frame does not.  A busy lock or window waits another
+:data:`LOD_WARM_IDLE_S`.
 """
 
 from __future__ import annotations
@@ -39,12 +45,17 @@ if TYPE_CHECKING:
 
 logger = VisorDefaultLogger(__name__)
 
+LOD_WARM_IDLE_S: float = 0.5
+"""Quiet time after the last still frame that left the LOD stale before it is rebuilt."""
+
 
 class VisorParaviewScene(VisorSceneBase):
     """Coordinator for a scene rendered by pvserver and streamed to the client."""
 
     _renderer: ParaviewRenderer
     _rca_window: VisorRcaWindow
+    _bridge: ServerLoopBridge
+    _lod_warm_generation: int
 
     def __init__(
         self,
@@ -54,9 +65,11 @@ class VisorParaviewScene(VisorSceneBase):
         view_record_publisher: ViewRecordPublisher,
         session: ParaviewSession,
     ) -> None:
-        """Build the ParaviewRenderer over session, then the RCA window over its capture and this scene's lock, reading the session camera; no widgets yet."""
+        """Build the ParaviewRenderer over session, then the RCA window over its capture and this scene's lock, reading the session camera, and bind the LOD warm-up; no widgets yet."""
         self._key_counter = itertools.count()
         self._dataset_keys: dict[int, str] = {}
+        self._bridge = bridge
+        self._lod_warm_generation = 0
         renderer = ParaviewRenderer(session, BACKGROUND_RGB[dark_mode], bridge, view_record_publisher)
         super().__init__(server, dark_mode, renderer=renderer, vtk_lock=threading.RLock())
         self._rca_window = VisorRcaWindow(
@@ -67,6 +80,28 @@ class VisorParaviewScene(VisorSceneBase):
             bridge.request_frame,
             ViewParameterReader(session.active_camera, ()),
         )
+        renderer.bind_lod_warm(self._arm_lod_warm)
+
+    def _arm_lod_warm(self) -> None:
+        """Warm the LOD after LOD_WARM_IDLE_S, superseding any earlier arm."""
+        self._lod_warm_generation += 1
+        generation = self._lod_warm_generation
+        self._bridge.call_later(LOD_WARM_IDLE_S, lambda: self._warm_lod_when_idle(generation))
+
+    def _warm_lod_when_idle(self, generation: int) -> None:
+        """Have the renderer warm the LOD when this is the latest arm, the lock is free and the window idle; else arm again."""
+        if generation != self._lod_warm_generation:
+            return
+        if not self._vtk_lock.acquire(blocking=False):
+            self._arm_lod_warm()
+            return
+        try:
+            if not self._rca_window.is_idle:
+                self._arm_lod_warm()
+                return
+            self._renderer.warm_lod()
+        finally:
+            self._vtk_lock.release()
 
     @property
     def rca_window(self) -> VisorRcaWindow:

@@ -119,13 +119,16 @@ class ParaviewSession(Protocol):
         """ResetCamera to bounds and rotate about their centre."""
 
     def set_center_of_rotation(self, point: list[float]) -> None:
-        """Make the view's interaction rotate about point."""
+        """Make the view's interaction rotate about point, without marking the view modified."""
 
     def set_background(self, rgb: tuple[float, float, float]) -> None:
         """Set the view background, ignoring the palette."""
 
     def set_viewport_size(self, width: int, height: int) -> None:
         """Set ViewSize."""
+
+    def needs_update(self) -> bool:
+        """True when the next render updates the view, after which the next interactive render rebuilds the LOD geometry."""
 
     def render(self) -> None:
         """Render(view): only ParaviewRenderer.draw_frame calls this."""
@@ -368,18 +371,27 @@ class PvSimpleSession:
         rendering stays on the capture path.  The bounds are passed as six
         arguments: a single sequence matches several overloads.
 
-        ParaView's interaction rotates about the view's ``CenterOfRotation``,
-        not the camera's focal point, and resetting the camera leaves it
-        where it was.  Setting it to the centre of the bounds puts it on the
-        focal point the reset chose.
+        ParaView's interaction rotates about the client-side view's centre of
+        rotation, not the camera's focal point, and resetting the camera
+        leaves it where it was.  Setting it to the centre of the bounds puts
+        it on the focal point the reset chose.
         """
         bounds = [float(b) for b in bounds]
         self._view.ResetCamera(*bounds)
         self.set_center_of_rotation([(bounds[i] + bounds[i + 1]) / 2.0 for i in (0, 2, 4)])
 
     def set_center_of_rotation(self, point: list[float]) -> None:
-        """Make the view's interaction rotate about point."""
-        self._view.CenterOfRotation = list(point)
+        """Make the view's interaction rotate about point, written to the client-side view only.
+
+        The client-side view forwards it to the interactor styles that move
+        the camera.  The proxy's ``CenterOfRotation`` is never written: a write
+        marks the view modified, so the next render updates the view and the
+        next interactive render rebuilds the LOD geometry; and ParaView sends
+        a proxy property to the view only when it is written, so the proxy's
+        stale value is never sent over this one.
+        """
+        x, y, z = (float(c) for c in point)
+        self._view.GetClientSideObject().SetCenterOfRotation(x, y, z)
 
     def set_background(self, rgb: tuple[float, float, float]) -> None:
         """Set the view background, ignoring the palette."""
@@ -389,6 +401,14 @@ class PvSimpleSession:
     def set_viewport_size(self, width: int, height: int) -> None:
         """Set ViewSize."""
         self._view.ViewSize = [width, height]
+
+    def needs_update(self) -> bool:
+        """The view proxy's GetNeedsUpdate: True when the next render updates the view.
+
+        A render that updates the view marks the LOD geometry for a rebuild,
+        which the next interactive render makes.
+        """
+        return bool(self._view.SMProxy.GetNeedsUpdate())
 
     def render(self) -> None:
         """Render(view): only ParaviewRenderer.draw_frame calls this."""
