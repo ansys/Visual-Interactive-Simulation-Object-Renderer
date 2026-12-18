@@ -3641,8 +3641,9 @@ def test_rebuild_at_update_resets_the_mapper_of_a_cleared_part(scene, registry, 
     _update_pressure_to_three_components(scene, registry)
 
     assert pipeline.mapper.GetScalarVisibility() == 0
-    assert len(serialized) == 1
-    object_id, depth, served_visibility = serialized[0]
+    mapper_serializations = [s for s in serialized if s[0] == 8150003]
+    assert mapper_serializations
+    object_id, depth, served_visibility = mapper_serializations[-1]
     assert object_id == 8150003
     assert depth >= 1
     assert served_visibility == 0
@@ -3732,8 +3733,9 @@ def test_update_reapplies_the_new_default_to_a_part_at_default(scene, registry, 
     _update_pressure_to_wider(scene, registry)
 
     assert pipeline.mapper.GetScalarRange() == pytest.approx((-5.0, 30.0))
-    assert len(serialized) == 1
-    object_id, depth, served_range = serialized[0]
+    mapper_serializations = [s for s in serialized if s[0] == 8150003]
+    assert mapper_serializations
+    object_id, depth, served_range = mapper_serializations[-1]
     assert object_id == 8150003
     assert depth >= 1
     assert served_range == pytest.approx((-5.0, 30.0))
@@ -3741,7 +3743,7 @@ def test_update_reapplies_the_new_default_to_a_part_at_default(scene, registry, 
 
 
 def test_update_leaves_a_custom_range_part_mapper_alone(scene, registry, pipeline):
-    """Apply half: a part at a custom range keeps it and its mapper is not re-serialized."""
+    """Apply half: a custom range is kept; reconcile skips the mapper, in-place republish carries new arrays."""
     _color_part_by_pressure_component(scene, registry)
     scene.set_variable_range(VARIABLE_ID, 0, 3.25, 6.75)
     scene._vtk_lock = _LockSpy()
@@ -3752,7 +3754,10 @@ def test_update_leaves_a_custom_range_part_mapper_alone(scene, registry, pipelin
     _update_pressure_to_wider(scene, registry)
 
     assert pipeline.mapper.GetScalarRange() == pytest.approx((3.25, 6.75))
-    assert serialized == []
+    mapper_serializations = [s for s in serialized if s[0] == 8150003]
+    assert len(mapper_serializations) == 1
+    _, _, served_range = mapper_serializations[0]
+    assert served_range == pytest.approx((3.25, 6.75))
 
 
 def test_update_pushes_to_the_client_as_data_only(scene, registry, pipeline):

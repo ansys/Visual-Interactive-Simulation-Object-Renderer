@@ -479,6 +479,10 @@ export class WasmRenderer implements IRenderer {
         await this.#crossSectionWidget.setNormalAsync(normal as number[]);
     }
 
+    async setTimeStepAsync(datasetId: number, step: number): Promise<void> {
+        await this.#sends.sendSetTimeStepAsync(datasetId, step);
+    }
+
     async setBoundingBoxVisibilityAsync(visible?: boolean): Promise<void> {
         await this.#boundingBoxWidget.setVisibilityAsync(visible);
         await this.#sends.sendBoundingBoxVisibilityAsync(this.isBoundingBoxVisible());

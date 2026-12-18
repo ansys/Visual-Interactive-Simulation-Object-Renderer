@@ -20,6 +20,7 @@ from ansys.visor.viewer.api.models import (
     LoadStateProps,
     RemoveDatasetProps,
     SaveStateProps,
+    SetTimeStepProps,
     StartProps,
     UpdateProps,
     UpdateVariableBinaryProps,
@@ -159,6 +160,7 @@ class VisorAPI:
         self.app.get("/list_datasets")(self.list_datasets)
         self.app.get("/{dataset_id}/list_variables")(self.list_variables)
         self.app.post("/{dataset_id}/update_variables")(self.update_variables)
+        self.app.post("/{dataset_id}/set_time_step")(self.set_time_step)
         self.app.post("/save_state")(self.save_state)
         self.app.post("/load_state")(self.load_state)
         self.app.get("/health")(self.health_live)
@@ -390,6 +392,17 @@ class VisorAPI:
             raise HTTPException(status_code=422, detail=msg)
 
         return {"variables": self.visualizer.update_variables(dataset_id, update_variables)}
+
+    @handle_exceptions
+    async def set_time_step(self, dataset_id: int, props: SetTimeStepProps = Body(...)):
+        """Apply a VTKHDF time step to a temporal dataset."""
+        if self.visualizer is None:
+            msg = "No active Visor instance. Please initialize and start the server first."
+            logger.error(msg)
+            raise HTTPException(status_code=503, detail=msg)
+
+        self.visualizer.set_time_step(dataset_id, props.step)
+        return {"time_step_index": props.step}
 
     @handle_exceptions
     async def save_state(self, save_props: SaveStateProps = Body(
