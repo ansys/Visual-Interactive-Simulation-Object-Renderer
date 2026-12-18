@@ -145,6 +145,7 @@ jobs:
         env:
           DISPLAY: ":99"  # Use the virtual X server started by Xvfb
           VTK_DEFAULT_RENDER_WINDOW_OFFSCREEN: "1"  # Force VTK to use offscreen rendering
+          LIBGL_ALWAYS_SOFTWARE: "1"  # Software GL for SERVER-mode tests
         run: |
           set -o pipefail
           mkdir -p tests/artifacts/regressions/screenshots
@@ -177,6 +178,7 @@ jobs:
       # with the wheel built from the assets above. SAF supports Python 3.11-3.14 like Visor, so it
       # runs in every leg of the matrix.
       - name: Build current Visor wheel for SAF smoke
+        id: saf_build
         continue-on-error: true
         run: |
           # Same workaround as build_and_package.yml, Poetry skips git-ignored build outputs otherwise
@@ -184,6 +186,8 @@ jobs:
           poetry build --format wheel
 
       - name: Install SAF smoke environment
+        id: saf_setup
+        if: steps.saf_build.outcome == 'success'
         continue-on-error: true
         run: |
           python -m venv .venv-saf
@@ -192,7 +196,22 @@ jobs:
           .venv-saf/bin/python -m visor_saf_smoke.main analysis
           .venv-saf/bin/python -m playwright install chromium
 
+      - name: Report SAF smoke setup error
+        if: steps.saf_build.outcome != 'success' || steps.saf_setup.outcome != 'success'
+        env:
+          SAF_BUILD_OUTCOME: ${{ steps.saf_build.outcome }}
+          SAF_SETUP_OUTCOME: ${{ steps.saf_setup.outcome }}
+        run: |
+          mkdir -p tests/artifacts/saf-smoke/reports
+          printf '%s\n' \
+            '<testsuite name="saf-smoke" tests="1" failures="0" errors="1">' \
+            '  <testcase classname="saf-smoke" name="setup">' \
+            "    <error message=\"SAF smoke setup failed\">Build: $SAF_BUILD_OUTCOME. Setup: $SAF_SETUP_OUTCOME. See workflow logs for details.</error>" \
+            '  </testcase>' \
+            '</testsuite>' > tests/artifacts/saf-smoke/reports/saf-smoke-junit.xml
+
       - name: Run SAF smoke tests
+        if: steps.saf_build.outcome == 'success' && steps.saf_setup.outcome == 'success'
         continue-on-error: true
         env:
           DISPLAY: ":99"  # Use the virtual X server started by Xvfb

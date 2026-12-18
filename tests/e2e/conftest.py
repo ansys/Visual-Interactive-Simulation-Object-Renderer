@@ -11,9 +11,9 @@ from urllib.parse import urlparse
 import pytest
 import requests
 
-from ansys.visor.viewer import Visor
 from tests.helpers.utils.dash_server import run_dash_server
 from tests.helpers.utils.ports import reserved_port
+from tests.helpers.utils.visor_instance import start_visor_instance
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +44,9 @@ def visor_server(request, visor_asset_spec):
     Starts Visor server via Python API, launches visualizer with asset + metadata,
     and stops it after tests.
 
-    Important: One instance per (session x asset_spec parameter)
+    Important: One instance per module and asset_spec parameter.
+    This module-scoped fixture is shared by tests in a module. The function-scoped
+    visor_factory in test_remote_rendering.py instead creates fresh or multiple instances per test.
     """
     # Getting URL from pytest option: -----------------------
     # It would be nice to allow the tester to use a specific url or port if they really wanted to despite possibly not being available
@@ -59,34 +61,12 @@ def visor_server(request, visor_asset_spec):
     metadata_path = visor_asset_spec["metadata_path"]
     dark_mode = visor_asset_spec.get("dark_mode", None)
 
-    with reserved_port(host=host) as (host, port, guard):
-        base_url = f"http://{host}:{port}"
-        url = f"{base_url}/index.html"
-
-        try:
-            guard.close()
-        except Exception:
-            pass
-
-        visor = Visor(url=url, dark_mode=dark_mode)
-        visor.start(asset_path, metadata=metadata_path)
-
-    # Poll the target URL until it's reachable (HTTP 200)
-    deadline = time.time() + 45
-    last_err = None
-    while time.time() < deadline:
-        try:
-            resp = requests.get(url, timeout=2)
-            if resp.status_code == 200:
-                break
-        except Exception as e:
-            last_err = e
-        time.sleep(1.5)
-    else:
-        raise RuntimeError(
-            f"Visor visualizer not reachable at {url} within the expected time. "
-            f"Last error: {last_err!r}"
-        )
+    visor, _ = start_visor_instance(
+        host,
+        asset_path,
+        metadata_path,
+        dark_mode=dark_mode,
+    )
 
     # Yield the instance for tests
     yield visor

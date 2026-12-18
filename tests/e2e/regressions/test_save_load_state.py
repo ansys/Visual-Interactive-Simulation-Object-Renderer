@@ -5,9 +5,9 @@ These tests verify that Visor can serialize its viewer state (scene graph,
 datasets) to disk and restore it correctly, preserving datasets and keeping
 the WebGL canvas functional throughout the round-trip.
 
-save_state is async (it requests state from the frontend via websocket) so we
-schedule it on the Trame background event loop via the server manager's
-AsyncRunner. load_state is sync and can be called directly.
+save_state reads the server-side scene records and does not require a browser.
+These tests open the viewer to exercise save/load with the frontend connected.
+save_state_sync waits for the async save to finish; load_state is synchronous.
 """
 
 import json
@@ -22,22 +22,7 @@ from tests.helpers.utils.canvas import (
     wait_for_canvas,
     wait_for_webgl,
 )
-
-
-def _save_state_sync(visor, state_dir: str, force_snapshot: bool = False) -> None:
-    """Call the async save_state on the Trame event loop, blocking until done.
-
-    Parameters
-    ----------
-    force_snapshot : bool
-        If True, mark all datasets as dirty so snapshots are always written
-        to state_dir regardless of prior save history.
-    """
-    if force_snapshot:
-        for dataset in visor._scene.datasets.values():
-            dataset.is_dirty = True
-    runner = visor._server_manager._async_runner
-    runner.run_coroutine_block(visor.save_state(state_dir), False)
+from tests.helpers.utils.visor_state import save_state_sync
 
 
 def _served_connectivity_states(visor) -> list[dict]:
@@ -64,12 +49,11 @@ class TestSaveLoadState:
         state_dir = str(tmp_path / "state")
         Path(state_dir).mkdir()
 
-        # Frontend must be connected for save_state to retrieve state via websocket
         goto_and_wait(page, visor_server.url)
         wait_for_canvas(page)
         wait_for_webgl(page)
 
-        _save_state_sync(visor_server, state_dir)
+        save_state_sync(visor_server, state_dir)
 
         state_file = Path(state_dir) / "visor.json"
         assert state_file.exists(), "visor.json was not created by save_state"
@@ -86,7 +70,6 @@ class TestSaveLoadState:
         state_dir = str(tmp_path / "state")
         Path(state_dir).mkdir()
 
-        # Frontend must be connected for save_state
         goto_and_wait(page, visor_server.url)
         wait_for_canvas(page)
         wait_for_webgl(page)
@@ -95,7 +78,7 @@ class TestSaveLoadState:
         names_before = {ds["name"] for ds in datasets_before.values()}
         assert len(names_before) > 0, "Expected at least one dataset loaded initially"
 
-        _save_state_sync(visor_server, state_dir)
+        save_state_sync(visor_server, state_dir)
         visor_server.load_state(state_dir)
 
         datasets_after = visor_server.list_datasets()
@@ -116,7 +99,7 @@ class TestSaveLoadState:
         wait_for_webgl(page)
         assert_canvas_alive(page, "before save_state")
 
-        _save_state_sync(visor_server, state_dir)
+        save_state_sync(visor_server, state_dir)
         settle(page, ms=300)
         assert_canvas_alive(page, "after save_state")
 
@@ -129,12 +112,11 @@ class TestSaveLoadState:
         state_dir = str(tmp_path / "state")
         Path(state_dir).mkdir()
 
-        # Frontend must be connected for save_state
         goto_and_wait(page, visor_server.url)
         wait_for_canvas(page)
         wait_for_webgl(page)
 
-        _save_state_sync(visor_server, state_dir)
+        save_state_sync(visor_server, state_dir)
 
         state_file = Path(state_dir) / "visor.json"
         content = json.loads(state_file.read_text())
@@ -169,14 +151,13 @@ class TestSaveLoadState:
         console_errors = []
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-        # Frontend must be connected for save_state
         goto_and_wait(page, visor_server.url)
         wait_for_canvas(page)
         wait_for_webgl(page)
 
         # Save current state (with dataset) - force_snapshot ensures .vtkhdf files
         # are written even if a prior test's save marked datasets clean
-        _save_state_sync(visor_server, state_dir, force_snapshot=True)
+        save_state_sync(visor_server, state_dir, force_snapshot=True)
 
         # Remove all datasets to empty the scene
         dataset_ids = list(visor_server.list_datasets().keys())
