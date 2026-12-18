@@ -133,7 +133,15 @@ def test_state_info_excludes_parts(dataset_factory, mock_state):
     try:
         info = ds.info_dict
         assert "parts" not in info
-        assert info == {"name": "dataset_name", "id": 123, "unit": "mm", "file_path": None, "metadata_path": None}
+        assert info == {
+            "name": "dataset_name",
+            "id": 123,
+            "unit": "mm",
+            "file_path": None,
+            "metadata_path": None,
+            "time_step_count": None,
+            "time_step_index": None,
+        }
     finally:
         cleanup()
 

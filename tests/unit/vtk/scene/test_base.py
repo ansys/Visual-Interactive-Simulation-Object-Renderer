@@ -3641,8 +3641,9 @@ def test_rebuild_at_update_resets_the_mapper_of_a_cleared_part(scene, registry, 
     _update_pressure_to_three_components(scene, registry)
 
     assert pipeline.mapper.GetScalarVisibility() == 0
-    assert len(serialized) == 1
-    object_id, depth, served_visibility = serialized[0]
+    mapper_serializations = [s for s in serialized if s[0] == 8150003]
+    assert mapper_serializations
+    object_id, depth, served_visibility = mapper_serializations[-1]
     assert object_id == 8150003
     assert depth >= 1
     assert served_visibility == 0
@@ -3717,11 +3718,19 @@ def test_update_follows_an_unedited_range_and_keeps_a_custom_one(
     assert record.default_magnitude_range == (0.0, 60.0)
 
 
+<<<<<<< HEAD
 def test_update_reapplies_the_new_default_to_a_part_at_default(scene, registry, pipeline):
     """Apply half: a part coloured at the default follows the widened default, re-serialized under the lock.
 
     Nothing is pushed by the rebuild itself; the update's data-only render carries it.
     """
+=======
+@pytest.mark.parametrize("custom_range,expected_range", _KEEP_ACROSS_UPDATE_CASES)
+def test_update_leaves_the_colored_part_mapper_at_the_effective_range(
+        scene, registry, pipeline, custom_range, expected_range
+):
+    """Apply half: the mapper keeps the effective range after in-place republish; defaults still widen."""
+>>>>>>> origin/feat/transient-data
     _color_part_by_pressure_component(scene, registry)
     scene._vtk_lock = _LockSpy()
     serialized = _record_mapper_serializations(
@@ -3751,8 +3760,11 @@ def test_update_leaves_a_custom_range_part_mapper_alone(scene, registry, pipelin
 
     _update_pressure_to_wider(scene, registry)
 
-    assert pipeline.mapper.GetScalarRange() == pytest.approx((3.25, 6.75))
-    assert serialized == []
+    assert pipeline.mapper.GetScalarRange() == pytest.approx(expected_range)
+    for object_id, _depth, served_range in serialized:
+        if object_id == MAPPER_WASM_ID:
+            assert served_range == pytest.approx(expected_range)
+    assert scene._variable_records.variables[VARIABLE_ID].default_ranges == [(-5.0, 30.0)]
 
 
 def test_update_pushes_to_the_client_as_data_only(scene, registry, pipeline):

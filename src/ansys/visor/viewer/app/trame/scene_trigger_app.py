@@ -23,6 +23,7 @@ from ansys.visor.viewer.models.runtime.requests.part_batch_payloads import (
     SetPartsVisibilityPayload,
 )
 from ansys.visor.viewer.models.runtime.requests.sync_camera_payload import SyncCameraPayload
+from ansys.visor.viewer.models.runtime.requests.time_step_payload import SetTimeStepPayload
 from ansys.visor.viewer.models.runtime.requests.variable_range_payload import SetVariableRangePayload
 from ansys.visor.viewer.models.runtime.requests.widget_state_payloads import (
     SetBoundingBoxVisibilityPayload,
@@ -103,6 +104,8 @@ class SceneMutationApi(Protocol):
     def set_panel_top_right_tab_index(self, tab_index: int) -> None: ...
 
     def set_geometry_highlight(self, pick: GeometryPick) -> None: ...
+
+    def set_time_step(self, dataset_id: int, step: int) -> None: ...
 
 
 # ----------------------------------------------------------------------
@@ -508,6 +511,15 @@ class SceneTriggerApp(ABC):
     # depends on them, so each coordinator just writes one store field.
     # Echoes are idempotent for the same reason as the toggles'.
     # ------------------------------------------------------------------
+
+    @trigger("set_time_step")
+    @parse_payload(SetTimeStepPayload)
+    def set_time_step(self, payload) -> None:
+        """Frontend -> Backend: load a VTKHDF time step for a temporal dataset."""
+        api = self._mutation_api("set_time_step", payload)
+        if api is None:
+            return
+        api.set_time_step(payload.dataset_id, payload.step)
 
     @trigger("set_cross_section_visibility")
     @parse_payload(SetCrossSectionVisibilityPayload)
