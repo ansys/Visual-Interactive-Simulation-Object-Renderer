@@ -142,6 +142,11 @@ class UpdateVariableBinaryProps(BaseModel):
             )
         return [info.to_update_dict(payload) for info, payload in zip(self.variables, payloads)]
 
+class SetTimeStepProps(BaseModel):
+    """Input for selecting a VTKHDF time step on a loaded dataset."""
+    step: int = Field(..., ge=0, description="Zero-based VTKHDF time step index", examples=[0])
+
+
 class SaveStateProps(BaseModel):
     """Input for saving the current state of the visualizer instance."""
     state_dir: str = Field(..., description="Path to directory to save the state", examples=["path/to/state_dir"])

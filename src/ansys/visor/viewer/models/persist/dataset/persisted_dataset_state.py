@@ -33,6 +33,10 @@ class PersistedDatasetState(BaseModel):
     # Original source references (if the dataset/metadata were loaded from disk)
     source_file_path: str | None = Field(default=None, description="Original dataset file path provided by the user")
     source_metadata_path: str | None = Field(default=None, description="Original metadata JSON path provided by the user")
+    time_step_index: int | None = Field(
+        default=None,
+        description="Last active VTKHDF time step (0-based) when the dataset has temporal VTKHDF source data.",
+    )
 
 
     @model_validator(mode="after")

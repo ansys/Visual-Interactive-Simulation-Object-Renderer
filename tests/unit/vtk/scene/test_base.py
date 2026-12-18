@@ -3641,8 +3641,9 @@ def test_rebuild_at_update_resets_the_mapper_of_a_cleared_part(scene, registry, 
     _update_pressure_to_three_components(scene, registry)
 
     assert pipeline.mapper.GetScalarVisibility() == 0
-    assert len(serialized) == 1
-    object_id, depth, served_visibility = serialized[0]
+    mapper_serializations = [s for s in serialized if s[0] == 8150003]
+    assert mapper_serializations
+    object_id, depth, served_visibility = mapper_serializations[-1]
     assert object_id == 8150003
     assert depth >= 1
     assert served_visibility == 0

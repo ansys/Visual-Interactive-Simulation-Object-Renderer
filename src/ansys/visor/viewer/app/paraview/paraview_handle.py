@@ -144,6 +144,10 @@ class VisorParaviewHandle(Visor):
         """Raise UnsupportedInModeError: pvserver holds its own copy of the arrays."""
         raise UnsupportedInModeError("update_variables is not supported in PARAVIEW mode")
 
+    def set_time_step(self, dataset_id: int, step: int) -> None:
+        """Raise UnsupportedInModeError: pvserver time steps are not wired in PARAVIEW mode yet."""
+        raise UnsupportedInModeError("set_time_step is not supported in PARAVIEW mode")
+
     async def save_state(self, state_dir: str) -> None:
         """Save the session's state to state_dir; the call waits on a worker thread, not the event loop."""
         await asyncio.to_thread(self._channel.call, "save_state", state_dir)

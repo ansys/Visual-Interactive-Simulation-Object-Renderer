@@ -13,12 +13,13 @@ from vtkmodules.vtkIOXML import (
 
 from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
 from ansys.visor.viewer.vtk.io.client_dataset_normalizer import ClientDatasetNormalizer
+from ansys.visor.viewer.vtk.io.vtkhdf_temporal import vtkhdf_read_step
 
 """Logging configuration"""
 logger = VisorDefaultLogger(__name__)
 
 
-def file_to_dataset(file_path: str) -> vtkDataSet | vtkCompositeDataSet:
+def file_to_dataset(file_path: str, step: int | None = None) -> vtkDataSet | vtkCompositeDataSet:
     """"""
     try:
         logger.debug(f"Beginning creating dataset from file: {file_path}")
@@ -49,6 +50,9 @@ def file_to_dataset(file_path: str) -> vtkDataSet | vtkCompositeDataSet:
         elif extension == "vtkhdf":
             """"""
             logger.debug(f"VTKHDF dataset detected: {file_path}")
+            if step is not None:
+                logger.debug(f"Reading VTKHDF step {step} from: {file_path}")
+                return vtkhdf_read_step(file_path, step)
             reader = vtkHDFReader()
             reader.SetFileName(file_path)
             is_hdf = True

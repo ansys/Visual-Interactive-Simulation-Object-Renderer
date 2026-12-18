@@ -250,6 +250,19 @@ describe('WasmRenderer widget sends: trigger name and settled value', () => {
             parallel: true,
         });
     });
+
+    test('setTimeStepAsync sends set_time_step with the dataset id and step', async () => {
+        const sender = makeSender();
+        const { renderer } = await makeRenderer(sender);
+
+        await renderer.setTimeStepAsync(42, 2);
+
+        expect(sender).toHaveBeenCalledTimes(1);
+        expect(sender).toHaveBeenCalledWith('set_time_step', {
+            datasetId: 42,
+            step: 2,
+        });
+    });
 });
 
 describe('WasmRenderer widget sends: no sender, and a failing sender', () => {
