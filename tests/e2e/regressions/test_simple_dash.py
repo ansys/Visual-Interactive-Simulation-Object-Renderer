@@ -34,7 +34,7 @@ def test_dash_start(page: Page, launch_dash_server, baseline_dir, request, suite
     verify_comparison_1 = visual.verify_canvas_against_baseline(
         canvas_locator=canvas,
         baseline_dir=baseline_dir,
-        pixel_threshold=2.55,
+        pixel_threshold=visual.CANVAS_PIXEL_THRESHOLD,
         request=request,
         compare_images=compare_images,
         test_suite=suite_name,
