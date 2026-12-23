@@ -247,6 +247,8 @@ async function mountViewerClickPanels() {
         sendPanelTopRightPanelCollapsedAsync: jest.fn(async () => undefined),
         sendPanelTopRightLegendCollapsedAsync: jest.fn(async () => undefined),
         sendPanelTopRightTabIndexAsync: jest.fn(async () => undefined),
+        getTemporalTimeSeriesInfoForPartIds: jest.fn(() => null),
+        setTimeStepAsync: jest.fn(async () => undefined),
     };
     await act(async () => {
         render(
