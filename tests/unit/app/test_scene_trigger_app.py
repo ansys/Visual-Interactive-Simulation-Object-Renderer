@@ -46,6 +46,7 @@ LOCAL_APP_TRIGGER_NAMES = sorted(
         "set_parts_selected",
         "set_part_color_variable",
         "clear_part_color_variable",
+        "set_time_step",
         "set_variable_range",
         "sync_camera",
         "set_cross_section_visibility",

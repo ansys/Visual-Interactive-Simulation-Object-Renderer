@@ -423,6 +423,13 @@ class VisorVTK(Visor):
         timer.log(include_total=True)
         logger.info(f"Variables for dataset {dataset_id} updated successfully")
 
+    @handle_errors("set_time_step")
+    @notifies_scene_change
+    def set_time_step(self, dataset_id: int, step: int) -> None:
+        """Select a VTKHDF time step for a temporal dataset."""
+        self._scene.set_time_step_for_dataset(dataset_id, step)
+        logger.info(f"Time step {step} applied for dataset {dataset_id}")
+
     @require_server_on
     async def save_state(self, state_dir: str) -> None:
         """

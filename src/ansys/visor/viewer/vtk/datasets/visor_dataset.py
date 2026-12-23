@@ -1,6 +1,7 @@
 """Class representing a Visor dataset."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Dict, List
 
 import numpy as np
@@ -21,12 +22,24 @@ from ansys.visor.viewer.models.runtime.dataset.runtime_dataset_state import (
     RuntimePartProperties,
 )
 from ansys.visor.viewer.vtk.datasets.part_index import PartIndex
+from ansys.visor.viewer.vtk.io.dataset_inplace_copy import inplace_copy_vtk_data_object
+from ansys.visor.viewer.vtk.io.file_to_dataset import file_to_dataset
+from ansys.visor.viewer.vtk.io.vtkhdf_temporal import is_vtkhdf_path, vtkhdf_number_of_steps
 from ansys.visor.viewer.vtk.variables.visor_part_variables import VisorPartVariables
 from ansys.visor.viewer.vtk.variables.visor_variable_update import VisorVariableUpdate
 from ansys.visor.viewer.vtk.variables.visor_variables import VisorVariables
 
 """Logging configuration"""
 logger = VisorDefaultLogger(__name__)
+
+
+@dataclass
+class VisorDatasetTemporal:
+    """VTKHDF time-series source attached to a loaded dataset."""
+
+    file_path: str
+    number_of_steps: int
+    current_step: int = 0
 
 
 class VisorDataset:
@@ -44,8 +57,8 @@ class VisorDataset:
         # entries with VTK actor properties.
         self.part_index: PartIndex = PartIndex(data, name, seed_ids=node_ids)
 
-        # Get the dataset info from metadata
-        self.info: VisorDatasetInfo = self._build_dataset_info(id, name, metadata)
+        self._temporal: VisorDatasetTemporal | None = self._build_temporal(metadata)
+        self.info: VisorDatasetInfo = self._build_dataset_info(id, name, metadata, self._temporal)
         # No records yet, so the metadata's part entries are overlaid onto the defaults.
         self.state: RuntimeDatasetState = RuntimeDatasetState(id=id)
         self.state = self.persisted_to_runtime_state(metadata.state.parts)
@@ -57,6 +70,21 @@ class VisorDataset:
         # Every newly loaded dataset needs its snapshot written at least once.
         self.is_dirty: bool = True
 
+        restored_step = metadata.state.time_step_index
+        if self._temporal is not None and restored_step is not None and restored_step != 0:
+            if 0 <= restored_step < self._temporal.number_of_steps:
+                self.set_time_step(restored_step)
+            else:
+                logger.warning(
+                    "Persisted time step %s is out of range for VTKHDF '%s'; keeping step 0.",
+                    restored_step,
+                    self._temporal.file_path,
+                )
+
+    @property
+    def temporal(self) -> VisorDatasetTemporal | None:
+        """Return temporal VTKHDF metadata when the dataset has multiple time steps."""
+        return self._temporal
 
     @property
     def name(self) -> str:
@@ -71,6 +99,36 @@ class VisorDataset:
     def is_composite(self) -> bool:
         """Return whether the dataset is a composite dataset."""
         return is_composite_dataset(self.data)
+
+    def set_time_step(self, step: int) -> None:
+        """Load VTKHDF time step *step* in place and refresh per-part variable metadata."""
+        if self._temporal is None:
+            raise ValueError(f"Dataset '{self.name}' does not have VTKHDF time-series data.")
+
+        if step < 0 or step >= self._temporal.number_of_steps:
+            raise ValueError(
+                f"time step {step} is out of range "
+                f"[0, {self._temporal.number_of_steps - 1}] for dataset '{self.name}'."
+            )
+
+        if step == self._temporal.current_step:
+            return
+
+        timer = PerfTimer("VisorDataset.set_time_step", logger, dataset=self.id, step=step)
+        with timer.phase("read_step"):
+            fresh = file_to_dataset(self._temporal.file_path, step=step)
+        with timer.phase("inplace_copy"):
+            inplace_copy_vtk_data_object(self.data, fresh)
+        with timer.phase("reload"):
+            for part_id in self.part_index.part_ids:
+                leaf = self.part_index.get_leaf_block(part_id, self.data)
+                if leaf is not None:
+                    self._part_variables[part_id].reload(leaf)
+
+        self._temporal.current_step = step
+        self.info.time_step_index = step
+        self.is_dirty = True
+        timer.log()
 
     # ------------------------------------------------------------------
     # Variable operations
@@ -263,6 +321,7 @@ class VisorDataset:
             dataset_id: int,
             dataset_name: str,
             metadata: ExtendedMetadata,
+            temporal: VisorDatasetTemporal | None = None,
     ) -> VisorDatasetInfo:
         """Construct a VisorDatasetInfo from the dataset ID, name, and ExtendedMetadata."""
         return VisorDatasetInfo(
@@ -271,7 +330,19 @@ class VisorDataset:
             unit=metadata.unit,
             file_path=metadata.file_path,
             metadata_path=metadata.metadata_path,
+            time_step_count=temporal.number_of_steps if temporal else None,
+            time_step_index=temporal.current_step if temporal else None,
         )
+
+    @staticmethod
+    def _build_temporal(metadata: ExtendedMetadata) -> VisorDatasetTemporal | None:
+        path = metadata.file_path
+        if not path or not is_vtkhdf_path(path):
+            return None
+        step_count = vtkhdf_number_of_steps(path)
+        if step_count <= 1:
+            return None
+        return VisorDatasetTemporal(file_path=path, number_of_steps=step_count, current_step=0)
 
     def persisted_to_runtime_state(
             self,
@@ -309,5 +380,6 @@ class VisorDataset:
             source_file_path=getattr(self.info, "file_path", None),
             source_metadata_path=getattr(self.info, "metadata_path", None),
             parts=part_states,
+            time_step_index=self._temporal.current_step if self._temporal is not None else None,
         )
 

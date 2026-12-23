@@ -6,6 +6,8 @@ export default class VisorDatasetState {
     private _keyedByName: boolean = false;
     private _name: string = '';
     private _partStates: Record<string, VisorPartState> = {};
+    private _timeStepCount: number | null = null;
+    private _timeStepIndex: number | null = null;
 
     constructor(
         state: StateInput<VisorDatasetState> = null,
@@ -40,6 +42,34 @@ export default class VisorDatasetState {
         if (val != null) {
             this._name = val;
         }
+    }
+
+    get timeStepCount(): number | null {
+        return this._timeStepCount;
+    }
+
+    setTimeStepCount(val: number | null | undefined): void {
+        if (val === undefined || val === null) {
+            if (val === null) {
+                this._timeStepCount = null;
+            }
+            return;
+        }
+        this._timeStepCount = Number(val);
+    }
+
+    get timeStepIndex(): number | null {
+        return this._timeStepIndex;
+    }
+
+    setTimeStepIndex(val: number | null | undefined): void {
+        if (val === undefined || val === null) {
+            if (val === null) {
+                this._timeStepIndex = null;
+            }
+            return;
+        }
+        this._timeStepIndex = Number(val);
     }
 
     getPartState(idStr: string): VisorPartState | null {
@@ -120,6 +150,12 @@ export default class VisorDatasetState {
             this.setId(thisId);
             this.setKeyedByName(keyedByName);
             this.setName(thisName);
+            if ('timeStepCount' in data) {
+                this.setTimeStepCount(data.timeStepCount as number | null);
+            }
+            if ('timeStepIndex' in data) {
+                this.setTimeStepIndex(data.timeStepIndex as number | null);
+            }
 
             const partStates = data.partStates;
             if (partStates) {
@@ -155,6 +191,8 @@ export default class VisorDatasetState {
             keyedByName: this.keyedByName,
             name: this.name,
             partStates,
+            timeStepCount: this.timeStepCount,
+            timeStepIndex: this.timeStepIndex,
         };
     }
 }
