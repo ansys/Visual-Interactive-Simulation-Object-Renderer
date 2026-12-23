@@ -70,7 +70,7 @@ class TestTensorComponentColoring:
         result = visual.verify_canvas_against_baseline(
             canvas_locator=canvas,
             baseline_dir=baseline_dir,
-            pixel_threshold=visual.CANVAS_PIXEL_THRESHOLD,
+            pixel_threshold=2.55,
             request=request,
             compare_images=compare_images,
             test_id="e2e02_tensor_initial_render",
@@ -201,7 +201,7 @@ class TestTensorVariableDropdown:
         result = visual.verify_canvas_against_baseline(
             canvas_locator=component_select,
             baseline_dir=baseline_dir,
-            pixel_threshold=visual.UI_CONTROL_PIXEL_THRESHOLD,
+            pixel_threshold=11,
             request=request,
             compare_images=compare_images,
             test_id="e2e01_tensor_component_dropdown",

@@ -64,8 +64,8 @@ def selected_tree_node(page: Page) -> Locator:
 # ---------------------------------------------------------------------------
 
 def opacity_slider(page: Page) -> Locator:
-    """Opacity range input in the properties panel."""
-    return properties_panel(page).locator('input[type="range"]')
+    """Opacity range input in the Part Properties tab (not Time controls)."""
+    return properties_panel(page).locator('input[type="range"][max="100"]')
 
 
 def opacity_text_input(page: Page) -> Locator:
@@ -100,8 +100,8 @@ def get_opacity_value(page: Page) -> float:
         () => {
             const panel = document.querySelector('.theme-panel-1:has(input[type="color"])');
             if (!panel) return null;
-            const range = panel.querySelector('input[type="range"]');
-            return range ? parseInt(range.value) / 100.0 : null;
+            const range = panel.querySelector('input[type="range"][max="100"]');
+            return range ? parseInt(range.value, 10) / 100.0 : null;
         }
     """)
     return float(val) if val is not None else 1.0

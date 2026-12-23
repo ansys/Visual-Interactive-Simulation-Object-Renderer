@@ -10,11 +10,6 @@ from typing import Optional
 
 import pytest
 
-# Canvas WebGL compares: Ubuntu CI headless GL often exceeds 2.55 RMS vs checked-in baselines.
-CANVAS_PIXEL_THRESHOLD = 3.0
-# Part-property control screenshots (fonts / anti-aliasing differ more on CI).
-UI_CONTROL_PIXEL_THRESHOLD = 15.0
-
 
 @dataclass(frozen=True)
 class VisualCheckResult:
