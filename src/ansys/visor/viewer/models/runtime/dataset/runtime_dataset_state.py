@@ -159,6 +159,7 @@ class RuntimeDatasetState(BaseModel):
     part_states: Dict[int, "RuntimePartProperties"] = Field(default_factory=dict, alias="partStates")
     time_step_count: int | None = Field(default=None, alias="timeStepCount")
     time_step_index: int | None = Field(default=None, alias="timeStepIndex")
+    time_step_values: list[float] | None = Field(default=None, alias="timeStepValues")
 
     @field_validator("part_states", mode="before")
     @classmethod

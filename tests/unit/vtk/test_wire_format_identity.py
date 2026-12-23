@@ -484,8 +484,10 @@ def test_scene_details_json_carries_every_record_key_and_no_null():
         "scene.datasetStates.1.partStates.12.colorVariable",
         "scene.datasetStates.1.timeStepCount",
         "scene.datasetStates.1.timeStepIndex",
+        "scene.datasetStates.1.timeStepValues",
         "scene.datasetStates.2.timeStepCount",
         "scene.datasetStates.2.timeStepIndex",
+        "scene.datasetStates.2.timeStepValues",
     ]
     assert payload["scene"]["variableStates"] == {
         "POINT::pressure::1": {

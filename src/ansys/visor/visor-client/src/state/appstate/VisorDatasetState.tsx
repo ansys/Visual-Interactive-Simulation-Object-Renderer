@@ -8,6 +8,7 @@ export default class VisorDatasetState {
     private _partStates: Record<string, VisorPartState> = {};
     private _timeStepCount: number | null = null;
     private _timeStepIndex: number | null = null;
+    private _timeStepValues: number[] | null = null;
 
     constructor(
         state: StateInput<VisorDatasetState> = null,
@@ -70,6 +71,20 @@ export default class VisorDatasetState {
             return;
         }
         this._timeStepIndex = Number(val);
+    }
+
+    get timeStepValues(): number[] | null {
+        return this._timeStepValues;
+    }
+
+    setTimeStepValues(val: number[] | null | undefined): void {
+        if (val === undefined || val === null) {
+            if (val === null) {
+                this._timeStepValues = null;
+            }
+            return;
+        }
+        this._timeStepValues = val.map((v) => Number(v));
     }
 
     getPartState(idStr: string): VisorPartState | null {
@@ -156,6 +171,12 @@ export default class VisorDatasetState {
             if ('timeStepIndex' in data) {
                 this.setTimeStepIndex(data.timeStepIndex as number | null);
             }
+            if ('timeStepValues' in data) {
+                const raw = data.timeStepValues;
+                this.setTimeStepValues(
+                    raw == null ? null : (raw as number[]).map((v) => Number(v))
+                );
+            }
 
             const partStates = data.partStates;
             if (partStates) {
@@ -193,6 +214,7 @@ export default class VisorDatasetState {
             partStates,
             timeStepCount: this.timeStepCount,
             timeStepIndex: this.timeStepIndex,
+            timeStepValues: this.timeStepValues,
         };
     }
 }

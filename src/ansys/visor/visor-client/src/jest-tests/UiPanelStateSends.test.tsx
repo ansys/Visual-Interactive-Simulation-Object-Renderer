@@ -228,6 +228,8 @@ function makeTopRightFrontendDouble(selectedNodes: VisorSceneNodeExtended[] = []
         getSelectionMode: jest.fn(() => 'part' as const),
         render: jest.fn(async () => undefined),
         setVariableRangeAsync: jest.fn(async () => undefined),
+        getTemporalTimeSeriesInfoForPartIds: jest.fn(() => null),
+        setTimeStepAsync: jest.fn(async () => undefined),
         setPanelTopRightUtil: jest.fn((util: Panel_TopRight_Util) => registered(util)),
     };
     return { visorState, sends, utilRegistered };

@@ -24,7 +24,11 @@ from ansys.visor.viewer.models.runtime.dataset.runtime_dataset_state import (
 from ansys.visor.viewer.vtk.datasets.part_index import PartIndex
 from ansys.visor.viewer.vtk.io.dataset_inplace_copy import inplace_copy_vtk_data_object
 from ansys.visor.viewer.vtk.io.file_to_dataset import file_to_dataset
-from ansys.visor.viewer.vtk.io.vtkhdf_temporal import is_vtkhdf_path, vtkhdf_number_of_steps
+from ansys.visor.viewer.vtk.io.vtkhdf_temporal import (
+    is_vtkhdf_path,
+    vtkhdf_number_of_steps,
+    vtkhdf_step_time_values,
+)
 from ansys.visor.viewer.vtk.variables.visor_part_variables import VisorPartVariables
 from ansys.visor.viewer.vtk.variables.visor_variable_update import VisorVariableUpdate
 from ansys.visor.viewer.vtk.variables.visor_variables import VisorVariables
@@ -39,6 +43,7 @@ class VisorDatasetTemporal:
 
     file_path: str
     number_of_steps: int
+    time_values: list[float]
     current_step: int = 0
 
 
@@ -342,7 +347,12 @@ class VisorDataset:
         step_count = vtkhdf_number_of_steps(path)
         if step_count <= 1:
             return None
-        return VisorDatasetTemporal(file_path=path, number_of_steps=step_count, current_step=0)
+        return VisorDatasetTemporal(
+            file_path=path,
+            number_of_steps=step_count,
+            time_values=vtkhdf_step_time_values(path),
+            current_step=0,
+        )
 
     def persisted_to_runtime_state(
             self,
