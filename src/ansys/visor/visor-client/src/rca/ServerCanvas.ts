@@ -1,5 +1,6 @@
 import { ClickTracker } from '../input/ClickTracker';
 import { MouseButtonState } from '../input/MouseButtonState';
+import { InteractionSender, type InteractionEvent } from './InteractionSender';
 
 /** The RCA area name; must equal RCA_AREA_NAME in app/trame/server_app.py. */
 export const RCA_AREA_NAME = 'view';
@@ -45,25 +46,18 @@ export interface IServerCanvas {
 /** One message on the stream topic: an encoded frame for one area. */
 type StreamMessage = Readonly<{ name?: unknown; content?: unknown }>;
 
-/** One vtk-js interaction event: element pixels, origin bottom-left. */
-type InteractionEvent = {
-    type: string;
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-    ctrlKey: boolean;
-    altKey: boolean;
-    shiftKey: boolean;
-    spinY?: number;
-};
-
 /** Shows the frames the server streams for one RCA area, reports the area's size, and forwards mouse and wheel input to it. */
 export class ServerCanvas implements IServerCanvas {
     /** Subscribe to the area's frame stream on session, draw each frame into element, and report element's size. */
     constructor(session: RcaSession, areaName: string) {
         this.#session = session;
         this.#areaName = areaName;
+        // Bound, so the session's call keeps its `this`.
+        this.#sender = new InteractionSender(
+            (method, args) => session.call(method, args),
+            areaName,
+            MESSAGE_ORIGIN
+        );
 
         const element = document.createElement('div');
         element.style.cssText = `position:relative;width:100%;height:100%;overflow:hidden;`;
@@ -126,9 +120,10 @@ export class ServerCanvas implements IServerCanvas {
         return remover;
     }
 
-    /** Unsubscribe, stop observing the size, remove DOM listeners and revoke the current frame URL. */
+    /** Unsubscribe, stop observing the size, remove DOM listeners, drop any held interaction event and revoke the current frame URL. */
     dispose(): void {
         this.#subscription.unsubscribe();
+        this.#sender.dispose();
         this.#resizeObserver.disconnect();
         this.#image.removeEventListener('load', this.#onImageLoad);
         this.#image.removeEventListener('error', this.#onImageError);
@@ -148,6 +143,8 @@ export class ServerCanvas implements IServerCanvas {
 
     readonly #session: RcaSession;
     readonly #areaName: string;
+    /** Paces moves and wheel steps to the area's replies; every interaction event goes through it. */
+    readonly #sender: InteractionSender;
     readonly #image: HTMLImageElement;
     readonly #subscription: { unsubscribe(): unknown };
     readonly #resizeObserver: ResizeObserver;
@@ -234,7 +231,7 @@ export class ServerCanvas implements IServerCanvas {
     /** Forward the new button state, first moving to the press point when no button was held, so a widget under the pointer is hovered; a left press may start a click. */
     #onMouseDown = (e: MouseEvent): void => {
         if (this.#buttons.effectiveButton() == null) {
-            this.#sendInteraction(this.#interactionEvent('MouseMove', e));
+            this.#sender.sendMove(this.#interactionEvent('MouseMove', e));
         }
         this.#buttons.setButton(e.button, true);
         this.#sendButtons(e);
@@ -257,7 +254,7 @@ export class ServerCanvas implements IServerCanvas {
         if (this.#buttons.effectiveButton() == null) {
             return;
         }
-        this.#sendInteraction(this.#interactionEvent('MouseMove', e));
+        this.#sender.sendMove(this.#interactionEvent('MouseMove', e));
     };
 
     /** Release the button the server holds and forget every held button, so no drag outlives the pointer. */
@@ -265,7 +262,7 @@ export class ServerCanvas implements IServerCanvas {
         this.#clickTracker.reset();
         const effective = this.#buttons.effectiveButton();
         if (effective != null) {
-            this.#sendInteraction(
+            this.#sender.sendEvent(
                 this.#interactionEvent(`${BUTTON_EVENT_PREFIXES[effective]}ButtonRelease`, e)
             );
         }
@@ -278,10 +275,10 @@ export class ServerCanvas implements IServerCanvas {
         this.#clickTracker.reset();
     };
 
-    /** Send one wheel step per DOM wheel event and keep the page from scrolling under the view. */
+    /** Send one wheel step per DOM wheel event, summed with any step held behind the one in flight, and keep the page from scrolling under the view. */
     #onWheel = (e: WheelEvent): void => {
         e.preventDefault();
-        this.#sendInteraction({
+        this.#sender.sendWheel({
             ...this.#interactionEvent('MouseWheel', e),
             spinY: Math.sign(e.deltaY),
         });
@@ -294,11 +291,11 @@ export class ServerCanvas implements IServerCanvas {
     /** Release all three VTK buttons, then press the one the held buttons drive, if any. */
     #sendButtons(e: MouseEvent): void {
         for (const prefix of BUTTON_EVENT_PREFIXES) {
-            this.#sendInteraction(this.#interactionEvent(`${prefix}ButtonRelease`, e));
+            this.#sender.sendEvent(this.#interactionEvent(`${prefix}ButtonRelease`, e));
         }
         const effective = this.#buttons.effectiveButton();
         if (effective != null) {
-            this.#sendInteraction(
+            this.#sender.sendEvent(
                 this.#interactionEvent(`${BUTTON_EVENT_PREFIXES[effective]}ButtonPress`, e)
             );
         }
@@ -317,12 +314,6 @@ export class ServerCanvas implements IServerCanvas {
             altKey: e.altKey,
             shiftKey: e.shiftKey,
         };
-    }
-
-    #sendInteraction(event: InteractionEvent): void {
-        this.#session
-            .call('trame.rca.event', [this.#areaName, MESSAGE_ORIGIN, event])
-            .catch((err) => console.error('[VISOR] trame.rca.event send failed', err));
     }
 
     /** Tell every click listener where the click landed, normalised with the origin bottom-left. */

@@ -140,6 +140,11 @@ def test_wheel_publishes_recorded_camera(window, renderer, publisher):
     assert publisher.cameras[0] is renderer.get_camera_state()
 
 
+def test_summed_wheel_step_zooms_every_step(window, renderer):
+    window.process_interaction_event(_event("MouseWheel", 150, 150, spinY=3))
+    assert renderer.active_camera().GetPosition() == pytest.approx((0.0, 0.0, 15.944049), abs=1e-5)
+
+
 def test_wheel_requests_no_frame(window, requester):
     window.process_interaction_event(_event("MouseWheel", 150, 150, spinY=1))
     window.img_cols_rows
