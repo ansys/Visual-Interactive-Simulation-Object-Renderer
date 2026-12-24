@@ -7,11 +7,15 @@ client through trame-rca.
 The streamed frames carry no transparency, so the window clears to the
 client's viewer background for the current theme rather than leaving the
 background to the page's CSS.
+
+Each part's reduced mesh, drawn while a gesture moves the camera or the
+cross-section plane, is built by an idle warm-up that the scene arms after a
+dataset is added or its variables are updated.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, List
 
 from trame_rca.rca import VtkRemoteControlledArea
 from trame_server import Server
@@ -22,12 +26,16 @@ from ansys.visor.viewer.renderer.server_window import VisorRcaWindow
 from ansys.visor.viewer.renderer.streamed_protocols import BACKGROUND_RGB
 from ansys.visor.viewer.renderer.view_parameter_reader import ViewParameterReader
 from ansys.visor.viewer.vtk.scene.base import VisorSceneBase
+from ansys.visor.viewer.vtk.scene.idle_warm_up import IdleWarmUp
 
 if TYPE_CHECKING:
     from ansys.visor.viewer.app.trame.server_loop_bridge import ServerLoopBridge
+    from ansys.visor.viewer.core.metadata import ExtendedMetadata
+    from ansys.visor.viewer.core.visor_types import VisorDatasetType
     from ansys.visor.viewer.models.runtime.picking.geometry_pick import GeometryPick
     from ansys.visor.viewer.models.runtime.scene.runtime_app_state import RuntimeAppState
     from ansys.visor.viewer.renderer.streamed_protocols import ViewRecordPublisher
+    from ansys.visor.viewer.vtk.variables.visor_variable_update import VisorVariableUpdate
 
 
 class VisorServerScene(VisorSceneBase):
@@ -35,6 +43,7 @@ class VisorServerScene(VisorSceneBase):
 
     _renderer: ServerRenderer
     _rca_window: VisorRcaWindow
+    _lod_warm_up: IdleWarmUp
 
     def __init__(
         self,
@@ -43,7 +52,12 @@ class VisorServerScene(VisorSceneBase):
         bridge: ServerLoopBridge,
         view_record_publisher: ViewRecordPublisher,
     ) -> None:
-        """Build the ServerRenderer, a GlContextLock over its window as the scene lock, and the RCA window over that lock, reading the renderer's camera and widget representations."""
+        """Build the ServerRenderer, a GlContextLock over its window as the scene lock, and the RCA window over that lock, reading the renderer's camera and widget representations.
+
+        Then build the idle warm-up that builds the renderer's stale LOD meshes
+        under that lock once the window is idle, and bind its arm to the
+        renderer, which calls it when a gesture finds a stale part.
+        """
         renderer = ServerRenderer(BACKGROUND_RGB[dark_mode], bridge, view_record_publisher)
         super().__init__(
             server,
@@ -59,11 +73,24 @@ class VisorServerScene(VisorSceneBase):
             bridge.request_frame,
             ViewParameterReader(renderer.active_camera, renderer.widget_representations),
         )
+        self._lod_warm_up = IdleWarmUp(bridge, self._vtk_lock, self._rca_window, renderer.warm_lod)
+        renderer.bind_lod_warm(self._lod_warm_up.arm)
 
     @property
     def rca_window(self) -> VisorRcaWindow:
         """The trame-rca area the app streams."""
         return self._rca_window
+
+    def add_dataset(self, input: VisorDatasetType, metadata: ExtendedMetadata) -> int:
+        """Add as the base does, under the scene lock; then arm the LOD warm-up."""
+        dataset_id = super().add_dataset(input, metadata)
+        self._lod_warm_up.arm()
+        return dataset_id
+
+    def update_variables_for_dataset(self, dataset_id: int, variables: List[VisorVariableUpdate]) -> None:
+        """Update as the base does, under the scene lock; then arm the LOD warm-up."""
+        super().update_variables_for_dataset(dataset_id, variables)
+        self._lod_warm_up.arm()
 
     def pick_part_at(self, x: int, y: int) -> int | None:
         """Return the node under a render-window pixel, under the scene lock."""

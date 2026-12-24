@@ -13,7 +13,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from vtkmodules.vtkFiltersSources import vtkSphereSource
 
+from ansys.visor.viewer.core.metadata import ExtendedMetadata
 from ansys.visor.viewer.models.persist.persisted_viewer_state import PersistedViewerStateV1
 from ansys.visor.viewer.vtk.scene.server_scene import VisorServerScene
 from tests.helpers.utils.locks import LockSpy, lock_held_by_another_thread
@@ -23,17 +25,21 @@ DARK_CSS_RGB = (54, 60, 67)
 
 
 class _RecordingBridge:
-    """Counts frame requests and retries."""
+    """Counts frame requests and retries; records delayed callbacks without running them."""
 
     def __init__(self) -> None:
         self.request_count = 0
         self.retry_count = 0
+        self.later = []
 
     def request_frame(self) -> None:
         self.request_count += 1
 
     def retry_frame(self) -> None:
         self.retry_count += 1
+
+    def call_later(self, delay_s, callback) -> None:
+        self.later.append((delay_s, callback))
 
 
 def _css_rgb(rgb) -> tuple[int, int, int]:
@@ -163,4 +169,55 @@ def test_rca_window_wraps_scene_lock(scene, bridge):
     with lock_held_by_another_thread(scene._vtk_lock):
         _ = scene.rca_window.img_cols_rows
     assert bridge.retry_count == 1
+
+
+# ---------------------------------------------------------------------------
+# LOD warm-up
+# ---------------------------------------------------------------------------
+
+
+def _add_sphere(scene: VisorServerScene) -> int:
+    """add_dataset a one-part sphere; return its dataset id."""
+    source = vtkSphereSource()
+    source.Update()
+    return scene.add_dataset(source.GetOutput(), ExtendedMetadata(name="sphere", unit="m"))
+
+
+def _only_pipeline(scene: VisorServerScene):
+    (pipe,) = scene._renderer._pipelines.values()
+    return pipe
+
+
+def test_add_dataset_arms_the_lod_warm_up(scene, bridge):
+    _add_sphere(scene)
+    assert [delay for delay, _ in bridge.later] == [0.5]
+
+
+def test_the_armed_warm_up_builds_every_lod(scene, bridge):
+    _add_sphere(scene)
+    _, fire = bridge.later[0]
+    fire()
+    assert scene._renderer._level_of_detail.stale_count == 0
+
+
+def test_update_variables_arms_the_lod_warm_up(scene, bridge):
+    dataset_id = _add_sphere(scene)
+    bridge.later.clear()
+    scene.update_variables_for_dataset(dataset_id, [])
+    assert [delay for delay, _ in bridge.later] == [0.5]
+
+
+def test_a_drag_with_a_stale_part_draws_it_full_and_arms(scene, bridge):
+    _add_sphere(scene)
+    pipe = _only_pipeline(scene)
+    scene._renderer.enter_interactive_rendering()
+    assert (pipe.actor.GetMapper() is pipe.mapper, len(bridge.later)) == (True, 2)
+
+
+def test_the_warm_up_waits_for_the_scene_lock(scene, bridge):
+    _add_sphere(scene)
+    _, fire = bridge.later[0]
+    with lock_held_by_another_thread(scene._vtk_lock):
+        fire()
+    assert (scene._renderer._level_of_detail.stale_count, len(bridge.later)) == (1, 2)
 
