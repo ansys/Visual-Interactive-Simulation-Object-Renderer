@@ -57,6 +57,7 @@ class VisorDatasetRegistry:
                     update={
                         "time_step_count": dataset.temporal.number_of_steps,
                         "time_step_index": dataset.temporal.current_step,
+                        "time_step_values": list(dataset.temporal.time_values),
                     }
                 )
             result[dataset_id] = state

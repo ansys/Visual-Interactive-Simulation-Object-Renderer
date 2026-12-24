@@ -13,6 +13,7 @@ import {
     isNumeric,
     randomId,
 } from '../../utils/JsHelpers';
+import { mountTimeControlsTab } from './mountTimeControlsTab.ts';
 
 export const Panel_TopRight: FC<{
     visorState: VisorFrontend;
@@ -57,6 +58,10 @@ export const Panel_TopRight: FC<{
     const legendTabTextContainerId = randomId();
     const propertyTabElemId = randomId();
     const legendTabElemId = randomId();
+    const timeTabElemId = randomId();
+    const timeTabIconContainerId = randomId();
+    const timeTabTextContainerId = randomId();
+    const timePanelElemId = randomId();
     const propertyPanelElemId = randomId();
     const propertyPanelNoPartsElemId = randomId();
     const propertyPanelBodyElemId = randomId();
@@ -137,6 +142,14 @@ export const Panel_TopRight: FC<{
         ) as HTMLDivElement;
         const propertyTabElem = document.getElementById(propertyTabElemId) as HTMLDivElement;
         const legendTabElem = document.getElementById(legendTabElemId) as HTMLDivElement;
+        const timeTabElem = document.getElementById(timeTabElemId) as HTMLDivElement;
+        const timeTabIconContainer = document.getElementById(
+            timeTabIconContainerId
+        ) as HTMLDivElement;
+        const timeTabTextContainer = document.getElementById(
+            timeTabTextContainerId
+        ) as HTMLDivElement;
+        const timePanelElem = document.getElementById(timePanelElemId) as HTMLDivElement;
         const propertyPanelElem = document.getElementById(propertyPanelElemId) as HTMLDivElement;
         const legendPanelElem = document.getElementById(legendPanelElemId) as HTMLDivElement;
         const propertyPanelNoPartsElem = document.getElementById(
@@ -311,24 +324,43 @@ export const Panel_TopRight: FC<{
         legendTabIconContainer.appendChild(legendTabIcon);
         let tabIndex = 0;
 
+        const timeControls = mountTimeControlsTab(
+            visorState,
+            timeTabElem,
+            timePanelElem,
+            timeTabIconContainer
+        );
+
         const applyTabIndex = (index: number) => {
+            propertyTabElem.classList.remove('theme-background-1');
+            timeTabElem.classList.remove('theme-background-1');
+            legendTabElem.classList.remove('theme-background-1');
+            propertyPanelElem.style.display = 'none';
+            timePanelElem.style.display = 'none';
+            legendPanelElem.style.display = 'none';
+            propertyTabTextContainer.style.display = 'none';
+            timeTabTextContainer.style.display = 'none';
+            legendTabTextContainer.style.display = 'none';
+
             if (index === 0) {
                 propertyTabElem.classList.add('theme-background-1');
                 propertyPanelElem.style.removeProperty('display');
                 propertyTabTextContainer.style.removeProperty('display');
-                legendTabElem.classList.remove('theme-background-1');
-                legendPanelElem.style.display = 'none';
-                legendTabTextContainer.style.display = 'none';
-                tabIndex = 0;
             } else if (index === 1) {
-                propertyTabElem.classList.remove('theme-background-1');
-                propertyPanelElem.style.display = 'none';
-                propertyTabTextContainer.style.display = 'none';
                 legendTabElem.classList.add('theme-background-1');
                 legendPanelElem.style.removeProperty('display');
                 legendTabTextContainer.style.removeProperty('display');
-                tabIndex = 1;
+            } else if (index === 2) {
+                timeTabElem.classList.add('theme-background-1');
+                timePanelElem.style.removeProperty('display');
+                timeTabTextContainer.style.removeProperty('display');
+            } else {
+                index = 0;
+                propertyTabElem.classList.add('theme-background-1');
+                propertyPanelElem.style.removeProperty('display');
+                propertyTabTextContainer.style.removeProperty('display');
             }
+            tabIndex = index;
         };
         propertyTabElem.onclick = () => {
             applyTabIndex(0);
@@ -336,6 +368,10 @@ export const Panel_TopRight: FC<{
         };
         legendTabElem.onclick = () => {
             applyTabIndex(1);
+            void visorState.sendPanelTopRightTabIndexAsync(tabIndex);
+        };
+        timeTabElem.onclick = () => {
+            applyTabIndex(2);
             void visorState.sendPanelTopRightTabIndexAsync(tabIndex);
         };
         applyTabIndex(0);
@@ -486,6 +522,7 @@ export const Panel_TopRight: FC<{
             const actorNodes = selectedNodes.filter((node) => {
                 return node.isActorNode;
             });
+            timeControls.refreshForPartIds(actorNodes.map((node) => node.id));
             if (actorNodes.length > 0) {
                 propertyPanelBodyElem.style.removeProperty('display');
                 legendPanelBodyElem.style.removeProperty('display');
@@ -939,6 +976,7 @@ export const Panel_TopRight: FC<{
 
         // cleanup observer/listener on unmount
         return () => {
+            timeControls.dispose();
             legendResizeObserver.disconnect();
             window.removeEventListener('resize', updateLegendPosition);
         };
@@ -990,6 +1028,26 @@ export const Panel_TopRight: FC<{
                                                     className={'padding-right'}
                                                 >
                                                     Legend Settings
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </td>
+                            <td>
+                                <div id={timeTabElemId} className={''} style={{}}>
+                                    <table>
+                                        <tbody>
+                                            <tr>
+                                                <td
+                                                    id={timeTabIconContainerId}
+                                                    className={'shrink'}
+                                                ></td>
+                                                <td
+                                                    id={timeTabTextContainerId}
+                                                    className={'padding-right'}
+                                                >
+                                                    Time controls
                                                 </td>
                                             </tr>
                                         </tbody>
@@ -1117,6 +1175,7 @@ export const Panel_TopRight: FC<{
                             </div>
                         </div>
                     </div>
+                    <div id={timePanelElemId} className={'padding-all'}></div>
                     <div id={legendPanelElemId} className={'padding-all'}>
                         <div id={legendPanelNoPartsElemId} className={'text-center'}></div>
                         <div id={legendPanelBodyElemId}>

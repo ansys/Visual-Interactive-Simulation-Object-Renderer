@@ -24,26 +24,74 @@ export type TemporalTimeSeriesInfo = {
     datasetId: number;
     timeStepCount: number;
     timeStepIndex: number;
+    timeStepValues: number[];
 };
+
+function temporalInfoFromDataset(ds: VisorDatasetState): TemporalTimeSeriesInfo | null {
+    const count = Number(ds.timeStepCount);
+    const index = Number(ds.timeStepIndex);
+    if (
+        !Number.isFinite(count) ||
+        !Number.isFinite(index) ||
+        count <= 1 ||
+        index < 0 ||
+        index >= count
+    ) {
+        return null;
+    }
+    const datasetId = Number(ds.id);
+    if (Number.isNaN(datasetId)) {
+        return null;
+    }
+    const rawValues = ds.timeStepValues;
+    const timeStepValues =
+        rawValues != null && rawValues.length === count
+            ? rawValues
+            : Array.from({ length: count }, (_, step) => step);
+    return { datasetId, timeStepCount: count, timeStepIndex: index, timeStepValues };
+}
 
 function resolveTemporalTimeSeriesInfo(scene: VisorSceneState): TemporalTimeSeriesInfo | null {
     for (const ds of scene.getDatasetStates()) {
-        const count = Number(ds.timeStepCount);
-        const index = Number(ds.timeStepIndex);
-        if (
-            Number.isFinite(count) &&
-            Number.isFinite(index) &&
-            count > 1 &&
-            index >= 0 &&
-            index < count
-        ) {
-            const datasetId = Number(ds.id);
-            if (!Number.isNaN(datasetId)) {
-                return { datasetId, timeStepCount: count, timeStepIndex: index };
-            }
+        const info = temporalInfoFromDataset(ds);
+        if (info != null) {
+            return info;
         }
     }
     return null;
+}
+
+function resolveTemporalForPartIds(
+    scene: VisorSceneState,
+    partIds: readonly number[]
+): TemporalTimeSeriesInfo | null {
+    if (partIds.length === 0) {
+        return null;
+    }
+    const partIdSet = new Set(partIds.map((id) => id.toString()));
+    for (const ds of scene.getDatasetStates()) {
+        let matches = false;
+        for (const partId of partIdSet) {
+            if (ds.getPartState(partId) != null) {
+                matches = true;
+                break;
+            }
+        }
+        if (!matches) {
+            continue;
+        }
+        return temporalInfoFromDataset(ds);
+    }
+    return null;
+}
+
+function setDeliveredTimeStepIndex(scene: VisorSceneState, datasetId: number, step: number): void {
+    for (const ds of scene.getDatasetStates()) {
+        if (Number(ds.id) === datasetId) {
+            ds.setTimeStepIndex(step);
+            return;
+        }
+    }
 }
 
 export class VisorFrontend {
@@ -298,8 +346,11 @@ export class VisorFrontend {
             uiScaffold.setUnit(this.#unit);
         };
         this.getTemporalTimeSeriesInfo = () => resolveTemporalTimeSeriesInfo(deliveredScene);
+        this.getTemporalTimeSeriesInfoForPartIds = (partIds) =>
+            resolveTemporalForPartIds(deliveredScene, partIds);
         this.setTimeStepAsync = async (datasetId, step) => {
             await renderer.setTimeStepAsync(datasetId, step);
+            setDeliveredTimeStepIndex(deliveredScene, datasetId, step);
         };
         this.getAppStateAsync = async (keyedByName) => {
             const appState = new VisorAppState();
@@ -622,6 +673,9 @@ export class VisorFrontend {
     setEdgeVisibilityGlobalAsync: (visible?: boolean | undefined) => Promise<void>;
     setOrthographicModeAsync: (enable?: boolean) => Promise<void>;
     getTemporalTimeSeriesInfo: () => TemporalTimeSeriesInfo | null;
+    getTemporalTimeSeriesInfoForPartIds: (
+        partIds: readonly number[]
+    ) => TemporalTimeSeriesInfo | null;
     setTimeStepAsync: (datasetId: number, step: number) => Promise<void>;
     getAppStateAsync: (keyedByName?: boolean) => Promise<VisorAppState>;
     setAppStateAsync: (state?: StateInput<VisorAppState>, updateUI?: boolean) => Promise<void>;
