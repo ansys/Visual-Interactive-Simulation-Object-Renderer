@@ -31,6 +31,7 @@ class _FakeSession:
         self.render_window = object()
         self.reported_points = point_count
         self.render_count = 0
+        self.renders: list[str] = []
         self.writes: list[tuple[object, str, object]] = []
         self.opened: list[str] = []
         self.deleted: list[object] = []
@@ -42,7 +43,10 @@ class _FakeSession:
         self.extracted: list[tuple[str, list[str]]] = []
         self.drawn_over: list[SimpleNamespace] = []
         self.centers: list[list[float]] = []
+        self.stale = False
 
+    def needs_update(self):
+        return self.stale
     def open(self, path):
         self.opened.append(path)
         return SimpleNamespace(path=path)
@@ -110,6 +114,10 @@ class _FakeSession:
 
     def render(self):
         self.render_count += 1
+        self.renders.append("still")
+
+    def render_interactive(self):
+        self.renders.append("interactive")
 
 
 class _CountingFrameRequester:
@@ -733,3 +741,158 @@ def test_record_pipeline_camera_rotates_about_the_focal_point_a_gesture_left():
     renderer.record_pipeline_camera()
 
     assert session.centers == [[5.0, 6.0, 7.0]]
+
+
+def test_draw_frame_renders_interactively_only_between_enter_and_leave():
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+
+    renderer.draw_frame()
+    renderer.enter_interactive_rendering()
+    renderer.draw_frame()
+    renderer.leave_interactive_rendering()
+    renderer.draw_frame()
+
+    assert session.renders == ["still", "interactive", "still"]
+
+
+@pytest.mark.parametrize("interactive", [False, True], ids=["still", "interactive"])
+def test_draw_frame_makes_held_back_writes_before_it_renders(interactive):
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+    _register_wing_and_rib(renderer)
+    renderer.flush_writes()
+    session.writes.clear()
+    seen: list[list] = []
+    session.render = lambda: seen.append(list(session.writes))
+    session.render_interactive = lambda: seen.append(list(session.writes))
+    renderer.apply_visibility(2, False)
+    if interactive:
+        renderer.enter_interactive_rendering()
+
+    renderer.draw_frame()
+
+    assert seen == [[(session.reps[0], "BlockSelectors", ["/Root/wing"])]]
+
+
+def test_interactive_rendering_hooks_request_no_frame_and_never_render():
+    session = _FakeSession()
+    renderer, requester = _renderer(session)
+
+    renderer.enter_interactive_rendering()
+    renderer.leave_interactive_rendering()
+
+    assert (requester.count, session.renders) == (0, [])
+
+
+def _armed_renderer(session: _FakeSession):
+    renderer, _ = _renderer(session)
+    arms: list[int] = []
+    renderer.bind_lod_warm(lambda: arms.append(1))
+    return renderer, arms
+
+
+def test_still_frame_that_does_not_update_the_view_never_arms():
+    session = _FakeSession()
+    renderer, arms = _armed_renderer(session)
+
+    renderer.draw_frame()
+    renderer.warm_lod()
+
+    assert (arms, session.renders) == ([], ["still"])
+
+
+def test_still_frame_that_updates_the_view_arms_once():
+    session = _FakeSession()
+    renderer, arms = _armed_renderer(session)
+    session.stale = True
+
+    renderer.draw_frame()
+
+    assert (arms, session.renders) == ([1], ["still"])
+
+
+def test_needs_update_is_read_before_the_still_render():
+    session = _FakeSession()
+    renderer, arms = _armed_renderer(session)
+    session.stale = True
+
+    def render_clears():
+        session.stale = False
+        session.renders.append("still")
+
+    session.render = render_clears
+    renderer.draw_frame()
+
+    assert arms == [1]
+
+
+def test_warm_lod_rebuilds_a_stale_lod_once():
+    session = _FakeSession()
+    renderer, _ = _armed_renderer(session)
+    session.stale = True
+    renderer.draw_frame()
+    session.stale = False
+
+    renderer.warm_lod()
+    renderer.warm_lod()
+
+    assert session.renders == ["still", "interactive"]
+
+
+def test_warm_lod_makes_held_back_writes_before_it_renders():
+    session = _FakeSession()
+    renderer, _ = _armed_renderer(session)
+    _register_wing_and_rib(renderer)
+    session.stale = True
+    renderer.draw_frame()
+    session.writes.clear()
+    seen: list[list] = []
+    session.render_interactive = lambda: seen.append(list(session.writes))
+    renderer.apply_visibility(2, False)
+
+    renderer.warm_lod()
+
+    assert seen == [[(session.reps[0], "BlockSelectors", ["/Root/wing"])]]
+
+
+def test_interactive_frame_clears_the_stale_lod():
+    session = _FakeSession()
+    renderer, _ = _armed_renderer(session)
+    session.stale = True
+    renderer.draw_frame()
+    renderer.enter_interactive_rendering()
+    renderer.draw_frame()
+    renderer.leave_interactive_rendering()
+
+    renderer.warm_lod()
+
+    assert session.renders == ["still", "interactive"]
+
+
+def test_warm_lod_renders_nothing_during_a_gesture():
+    session = _FakeSession()
+    renderer, _ = _armed_renderer(session)
+    session.stale = True
+    renderer.draw_frame()
+    renderer.enter_interactive_rendering()
+
+    renderer.warm_lod()
+
+    assert session.renders == ["still"]
+
+
+def test_stale_still_frame_without_a_bound_arm_renders_once():
+    session = _FakeSession()
+    renderer, _ = _renderer(session)
+    session.stale = True
+
+    renderer.draw_frame()
+
+    assert session.renders == ["still"]
+
+
+def test_bind_lod_warm_twice_raises():
+    renderer, _ = _armed_renderer(_FakeSession())
+    with pytest.raises(RuntimeError):
+        renderer.bind_lod_warm(lambda: None)

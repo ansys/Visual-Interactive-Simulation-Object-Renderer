@@ -48,16 +48,55 @@ class _FakeWindow:
         self.offscreen = value
 
 
+class _FakeClientSideView:
+    """The view's client-side object: its render window and the centres of rotation written to it."""
+
+    def __init__(self, window: _FakeWindow) -> None:
+        self.window = window
+        self.centers: list[tuple[float, float, float]] = []
+
+    def GetRenderWindow(self): # noqa: N802
+        return self.window
+
+    def SetCenterOfRotation(self, x: float, y: float, z: float) -> None: # noqa: N802
+        self.centers.append((x, y, z))
+
+
+class _FakeSMProxy:
+    """The view's server-manager proxy, reporting needs_update."""
+
+    def __init__(self) -> None:
+        self.needs_update = False
+
+    def GetNeedsUpdate(self) -> bool: # noqa: N802
+        return self.needs_update
+
+
 class _FakeView:
-    """A render view whose attributes record writes, with a client-side window."""
+    """A render view whose attributes record writes, with a client-side view and a server-manager proxy.
+
+    Writing ``CenterOfRotation`` raises: the proxy property marks the view
+    modified, and its value would be sent over the client-side one.
+    """
 
     def __init__(self) -> None:
         self.RemoteRenderThreshold = 20.0
+        self.LODThreshold = 20.0
         self.EnableRenderOnInteraction = 1
         self.window = _FakeWindow()
+        self.client_side = _FakeClientSideView(self.window)
+        self.SMProxy = _FakeSMProxy()
+
+    @property
+    def CenterOfRotation(self): # noqa: N802
+        raise AssertionError("CenterOfRotation is read on the proxy")
+
+    @CenterOfRotation.setter
+    def CenterOfRotation(self, value): # noqa: N802
+        raise AssertionError(f"CenterOfRotation is written on the proxy: {value}")
 
     def GetClientSideObject(self): # noqa: N802
-        return SimpleNamespace(GetRenderWindow=lambda: self.window)
+        return self.client_side
 
 
 def _install_fake_simple(monkeypatch, connection: object | None) -> types.ModuleType:
@@ -83,6 +122,17 @@ def test_init_writes_remote_render_threshold_zero_and_logs_it(monkeypatch):
     assert simple.view.RemoteRenderThreshold == 0.0
     fmt, *args = log.info.call_args.args
     assert fmt % tuple(args) == "RemoteRenderThreshold set to 0.0"
+
+
+def test_init_writes_lod_threshold_zero_and_logs_it(monkeypatch):
+    """An interactive render draws LOD geometry at every size; ParaView's default of 20 MB skips smaller geometry."""
+    simple = _install_fake_simple(monkeypatch, connection=object())
+
+    with patch("ansys.visor.viewer.renderer.paraview_session.logger") as log:
+        PvSimpleSession(PvserverAddress(host="localhost", port=11111))
+
+    logged = [call.args[0] % tuple(call.args[1:]) for call in log.info.call_args_list]
+    assert (simple.view.LODThreshold, "LODThreshold set to 0.0" in logged) == (0.0, True)
 
 
 def test_init_draws_the_client_side_window_offscreen(monkeypatch):
@@ -121,6 +171,17 @@ def test_show_turns_off_interpolate_scalars_before_mapping(monkeypatch):
     simple.Show = lambda source, view: SimpleNamespace(InterpolateScalarsBeforeMapping=1)
 
     assert session.show(object()).InterpolateScalarsBeforeMapping == 0
+
+
+def test_render_interactive_renders_the_view_interactively(monkeypatch):
+    simple, session = _session(monkeypatch)
+    calls = []
+    simple.view.InteractiveRender = lambda: calls.append("interactive")
+    simple.Render = lambda view: calls.append("still")
+
+    session.render_interactive()
+
+    assert calls == ["interactive"]
 
 
 def test_block_point_count_reads_the_blocks_hierarchy_subset(monkeypatch):
@@ -261,19 +322,18 @@ def test_the_depth_bias_tag_is_in_the_installed_vertex_shader_template():
 
 
 def test_reset_camera_rotates_about_the_centre_of_the_bounds(monkeypatch):
-    """ParaView rotates about CenterOfRotation, which ResetCamera leaves at its default of the origin."""
+    """ParaView rotates about the client-side view's centre, which ResetCamera leaves where it was; the proxy is not written."""
     simple, session = _session(monkeypatch)
-    simple.view.CenterOfRotation = [0.0, 0.0, 0.0]
     simple.view.ResetCamera = lambda *bounds: None
 
     session.reset_camera([0, 4, -2, 2, 10, 30])
 
-    assert simple.view.CenterOfRotation == [2.0, 0.0, 20.0]
+    assert simple.view.client_side.centers == [(2.0, 0.0, 20.0)]
 
 
 def test_write_camera_rotates_about_its_focal_point(monkeypatch):
+    """The centre goes to the client-side view only; the proxy is not written."""
     simple, session = _session(monkeypatch)
-    simple.view.CenterOfRotation = [0.0, 0.0, 0.0]
 
     session.write_camera(
         VisorCameraState(
@@ -287,4 +347,21 @@ def test_write_camera_rotates_about_its_focal_point(monkeypatch):
         )
     )
 
-    assert simple.view.CenterOfRotation == [1.0, 2.0, 3.0]
+    assert simple.view.client_side.centers == [(1.0, 2.0, 3.0)]
+
+
+def test_set_center_of_rotation_writes_the_client_side_view_only(monkeypatch):
+    """A proxy write marks the view modified, so the next interactive render rebuilds the LOD geometry."""
+    simple, session = _session(monkeypatch)
+
+    session.set_center_of_rotation([4, 5, 6])
+
+    assert simple.view.client_side.centers == [(4.0, 5.0, 6.0)]
+
+
+@pytest.mark.parametrize("needs_update", [True, False])
+def test_needs_update_reads_the_view_proxy(monkeypatch, needs_update):
+    simple, session = _session(monkeypatch)
+    simple.view.SMProxy.needs_update = needs_update
+
+    assert session.needs_update() is needs_update

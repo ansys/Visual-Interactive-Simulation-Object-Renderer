@@ -328,3 +328,76 @@ def test_summed_backward_wheel_step_keeps_its_sign(window, capture):
         {"type": "MouseWheel", "x": 15, "y": 25, "spinY": -1, "ctrlKey": 0},
         {"type": "MouseWheel", "x": 15, "y": 25, "spinY": -1, "ctrlKey": 0},
     ]
+
+
+def _log_hooks_and_captures(renderer: ServerRenderer, capture: _RecordingCapture, log: list[str]):
+    """Patch the renderer's interactive hooks and the capture so each appends its name to log, in call order."""
+    capture.on_capture = lambda: log.append("capture")
+    enter = patch.object(renderer, "enter_interactive_rendering", side_effect=lambda: log.append("enter"))
+    leave = patch.object(renderer, "leave_interactive_rendering", side_effect=lambda: log.append("leave"))
+    return enter, leave
+
+
+def test_a_drag_enters_interactive_rendering_once_and_leaves_before_the_final_capture(window, capture, renderer):
+    capture.on_event = _dolly_on_move(renderer)
+    log: list[str] = []
+    enter, leave = _log_hooks_and_captures(renderer, capture, log)
+    with enter, leave:
+        for event in (EVENT_1, EVENT_2, EVENT_2, EVENT_3):
+            window.process_interaction_event(event)
+            window.img_cols_rows
+    assert log == ["capture", "enter", "capture", "capture", "leave", "capture"]
+
+
+def test_a_wheel_step_never_enters_interactive_rendering(window, capture, renderer):
+    def dolly(event: dict) -> None:
+        renderer.active_camera().Dolly(1.1)
+
+    capture.on_event = dolly
+    log: list[str] = []
+    enter, leave = _log_hooks_and_captures(renderer, capture, log)
+    with enter, leave:
+        window.process_interaction_event({"type": "MouseWheel", "x": 15, "y": 25, "spinY": 1, "ctrlKey": 0})
+        window.img_cols_rows
+    assert log == ["capture"]
+
+
+def test_a_release_forwarded_by_a_frame_leaves_before_that_capture(window, capture, renderer, lock):
+    capture.on_event = _dolly_on_move(renderer)
+    log: list[str] = []
+    enter, leave = _log_hooks_and_captures(renderer, capture, log)
+    with enter, leave:
+        window.process_interaction_event(EVENT_1)
+        window.process_interaction_event(EVENT_2)
+        with lock_held_by_another_thread(lock):
+            window.process_interaction_event(EVENT_3)
+        window.img_cols_rows
+    assert log == ["enter", "leave", "capture"]
+
+
+def test_a_new_window_is_idle(window):
+    assert window.is_idle is True
+
+
+def test_a_deferred_event_makes_the_window_busy_until_forwarded(window, lock):
+    with lock_held_by_another_thread(lock):
+        window.process_interaction_event(EVENT_1)
+    assert window.is_idle is False
+    window.img_cols_rows
+    assert window.is_idle is True
+
+
+def test_a_pending_size_makes_the_window_busy_until_applied(window):
+    window.process_resize_event(64, 48)
+    assert window.is_idle is False
+    window.img_cols_rows
+    assert window.is_idle is True
+
+
+def test_a_drag_makes_the_window_busy_until_its_release(window, capture, renderer):
+    capture.on_event = _dolly_on_move(renderer)
+    window.process_interaction_event(EVENT_1)
+    window.process_interaction_event(EVENT_2)
+    assert window.is_idle is False
+    window.process_interaction_event(EVENT_3)
+    assert window.is_idle is True

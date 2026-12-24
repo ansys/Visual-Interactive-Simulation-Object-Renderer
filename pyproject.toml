@@ -129,6 +129,9 @@ target-version = "py311"
 select = ["E", "F", "I", "N"]
 ignore = ["E501", "E402"]  # E501: Line too long (formatter job), E402: Module imports (may be intentional)
 
+[tool.codespell]
+ignore-words-list = "lod"
+
 [tool.towncrier]
 package = "ansys.viewer.visor"
 directory = "doc/changelog.d"

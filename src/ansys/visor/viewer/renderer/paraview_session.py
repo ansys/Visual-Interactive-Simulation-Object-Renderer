@@ -3,11 +3,11 @@ ParaView session
 ================
 The ``paraview.simple`` operations Visor uses, behind one seam.
 
-:class:`ParaviewSession` is what :class:`ParaviewRenderer` and
-:class:`ParaviewCapture` program against, so both are testable without
-ParaView.  :class:`PvSimpleSession` implements it over ``paraview.simple`` and
-is the only module that imports ``paraview``; it imports inside its
-constructor, so importing this module never imports ParaView.
+:class:`ParaviewSession` is what :class:`ParaviewRenderer` programs against,
+so it is testable without ParaView.  :class:`PvSimpleSession` implements it
+over ``paraview.simple`` and is the only module that imports ``paraview``; it
+imports inside its constructor, so importing this module never imports
+ParaView.
 """
 
 from __future__ import annotations
@@ -40,6 +40,9 @@ PVSERVER_CONNECT_TIMEOUT_S: int = 10
 
 REMOTE_RENDER_THRESHOLD_MB: float = 0.0
 """Geometry size above which the view renders on pvserver; 0 renders every frame there."""
+
+LOD_THRESHOLD_MB: float = 0.0
+"""Geometry size above which an interactive render draws ParaView's LOD geometry; 0 draws it at every size."""
 
 SELECTED_DEPTH_BIAS: float = 1e-4
 """Clip-space depth by which a representation drawn over coincident surfaces is pulled towards the camera.
@@ -116,7 +119,7 @@ class ParaviewSession(Protocol):
         """ResetCamera to bounds and rotate about their centre."""
 
     def set_center_of_rotation(self, point: list[float]) -> None:
-        """Make the view's interaction rotate about point."""
+        """Make the view's interaction rotate about point, without marking the view modified."""
 
     def set_background(self, rgb: tuple[float, float, float]) -> None:
         """Set the view background, ignoring the palette."""
@@ -124,15 +127,21 @@ class ParaviewSession(Protocol):
     def set_viewport_size(self, width: int, height: int) -> None:
         """Set ViewSize."""
 
+    def needs_update(self) -> bool:
+        """True when the next render updates the view, after which the next interactive render rebuilds the LOD geometry."""
+
     def render(self) -> None:
-        """Render(view): only the capture path calls this."""
+        """Render(view): only ParaviewRenderer.draw_frame calls this."""
+
+    def render_interactive(self) -> None:
+        """InteractiveRender(view): ParaView renders at its interactive level of detail and image reduction."""
 
 
 class PvSimpleSession:
     """ParaviewSession over paraview.simple; connects on construction."""
 
     def __init__(self, pvserver: PvserverAddress) -> None:
-        """Connect to pvserver, create the render view, set RemoteRenderThreshold 0, stop interaction from rendering and draw the client-side window offscreen; raise PvserverConnectionError naming the address.
+        """Connect to pvserver, create the render view, set LODThreshold and RemoteRenderThreshold 0, stop interaction from rendering and draw the client-side window offscreen; raise PvserverConnectionError naming the address.
 
         ``Connect`` does not raise on an unreachable server: it retries for
         its timeout and returns ``None``.  The timeout is passed explicitly so
@@ -157,6 +166,8 @@ class PvSimpleSession:
         if connection is None:
             raise PvserverConnectionError(f"Could not connect to pvserver at {pvserver}")
         self._view = simple.CreateView("RenderView")
+        self._view.LODThreshold = LOD_THRESHOLD_MB
+        logger.info("LODThreshold set to %s", self._view.LODThreshold)
         self._view.RemoteRenderThreshold = REMOTE_RENDER_THRESHOLD_MB
         logger.info("RemoteRenderThreshold set to %s", self._view.RemoteRenderThreshold)
         self._view.EnableRenderOnInteraction = 0
@@ -360,18 +371,27 @@ class PvSimpleSession:
         rendering stays on the capture path.  The bounds are passed as six
         arguments: a single sequence matches several overloads.
 
-        ParaView's interaction rotates about the view's ``CenterOfRotation``,
-        not the camera's focal point, and resetting the camera leaves it
-        where it was.  Setting it to the centre of the bounds puts it on the
-        focal point the reset chose.
+        ParaView's interaction rotates about the client-side view's centre of
+        rotation, not the camera's focal point, and resetting the camera
+        leaves it where it was.  Setting it to the centre of the bounds puts
+        it on the focal point the reset chose.
         """
         bounds = [float(b) for b in bounds]
         self._view.ResetCamera(*bounds)
         self.set_center_of_rotation([(bounds[i] + bounds[i + 1]) / 2.0 for i in (0, 2, 4)])
 
     def set_center_of_rotation(self, point: list[float]) -> None:
-        """Make the view's interaction rotate about point."""
-        self._view.CenterOfRotation = list(point)
+        """Make the view's interaction rotate about point, written to the client-side view only.
+
+        The client-side view forwards it to the interactor styles that move
+        the camera.  The proxy's ``CenterOfRotation`` is never written: a write
+        marks the view modified, so the next render updates the view and the
+        next interactive render rebuilds the LOD geometry; and ParaView sends
+        a proxy property to the view only when it is written, so the proxy's
+        stale value is never sent over this one.
+        """
+        x, y, z = (float(c) for c in point)
+        self._view.GetClientSideObject().SetCenterOfRotation(x, y, z)
 
     def set_background(self, rgb: tuple[float, float, float]) -> None:
         """Set the view background, ignoring the palette."""
@@ -382,6 +402,22 @@ class PvSimpleSession:
         """Set ViewSize."""
         self._view.ViewSize = [width, height]
 
+    def needs_update(self) -> bool:
+        """The view proxy's GetNeedsUpdate: True when the next render updates the view.
+
+        A render that updates the view marks the LOD geometry for a rebuild,
+        which the next interactive render makes.
+        """
+        return bool(self._view.SMProxy.GetNeedsUpdate())
+
     def render(self) -> None:
-        """Render(view): only the capture path calls this."""
+        """Render(view): only ParaviewRenderer.draw_frame calls this."""
         self._simple.Render(self._view)
+
+    def render_interactive(self) -> None:
+        """InteractiveRender(view): ParaView renders at its interactive level of detail and image reduction.
+
+        Unlike ``Render``, this neither makes an interactor nor resets the
+        camera on a first render; a still render has always come first.
+        """
+        self._view.InteractiveRender()
