@@ -63,6 +63,15 @@ class _FakeSession:
     def delete(self, source):
         self.deleted.append(source)
 
+    def extract_blocks(self, source, selectors):
+        return SimpleNamespace(path="extract", of=source)
+
+    def set_extracted_blocks(self, extract, selectors):
+        pass
+
+    def draw_over_coincident_surfaces(self, rep):
+        pass
+
     def point_count(self, source):
         return self.reported_points
 
@@ -254,8 +263,8 @@ def test_add_multiblock_shows_one_representation(scene, session):
     scene.add_dataset(file_to_dataset(str(MANY_BLOCKS_VTM)), _metadata("mb", file_path="/shared/many_blocks.vtm"))
     scene.rca_window._capture._render()
     shown_blocks = [value for name, value in session.writes if name == "BlockSelectors"][-1]
-    assert (len(session.shown), session.render_count, len(shown_blocks), shown_blocks[:3]) == (
-        1,
+    assert ([source.path for source in session.shown], session.render_count, len(shown_blocks), shown_blocks[:3]) == (
+        ["/shared/many_blocks.vtm", "extract"],
         1,
         66,
         [
@@ -296,7 +305,7 @@ def test_remove_multiblock_dataset_deletes_only_its_source(scene, session):
         file_to_dataset(str(MANY_BLOCKS_VTM)), _metadata("mb", file_path="/shared/many_blocks.vtm")
     )
     scene.remove_dataset(dataset_id)
-    assert [source.path for source in session.deleted] == ["/shared/many_blocks.vtm"]
+    assert [source.path for source in session.deleted] == ["extract", "/shared/many_blocks.vtm"]
 
 
 def test_remove_dataset_holds_lock_when_closing(scene):
