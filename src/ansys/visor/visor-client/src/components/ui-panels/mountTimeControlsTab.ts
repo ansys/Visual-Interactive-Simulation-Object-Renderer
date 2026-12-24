@@ -27,7 +27,8 @@ export function mountTimeControlsTab(
 
     const staticMessage = document.createElement('div');
     staticMessage.className = 'text-center margin-top';
-    staticMessage.textContent = 'Time controls apply to transient datasets. Select a part to begin.';
+    staticMessage.textContent =
+        'Time controls apply to transient datasets. Select a part to begin.';
     staticMessage.style.display = 'none';
 
     const body = document.createElement('div');
@@ -231,8 +232,7 @@ export function mountTimeControlsTab(
                 return;
             }
             void (async () => {
-                const nextStep =
-                    stepIndex >= temporal.timeStepCount - 1 ? 0 : stepIndex + 1;
+                const nextStep = stepIndex >= temporal.timeStepCount - 1 ? 0 : stepIndex + 1;
                 await goToStep(nextStep);
                 scheduleNextPlaybackFrame();
             })();

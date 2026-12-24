@@ -85,11 +85,7 @@ function resolveTemporalForPartIds(
     return null;
 }
 
-function setDeliveredTimeStepIndex(
-    scene: VisorSceneState,
-    datasetId: number,
-    step: number
-): void {
+function setDeliveredTimeStepIndex(scene: VisorSceneState, datasetId: number, step: number): void {
     for (const ds of scene.getDatasetStates()) {
         if (Number(ds.id) === datasetId) {
             ds.setTimeStepIndex(step);
