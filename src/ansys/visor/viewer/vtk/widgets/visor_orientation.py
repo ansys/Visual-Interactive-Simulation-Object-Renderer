@@ -51,6 +51,11 @@ class VisorOrientationWidget:
         """Return whether the widget is on or not."""
         return self.__widget.GetEnabled() == 1
 
+    @property
+    def representation(self) -> vtkCameraOrientationRepresentation:
+        """The widget's representation, which holds its hover and handle highlight."""
+        return self.__widget.GetRepresentation()
+
     def fit_to_window(self, width: int, height: int) -> None:
         """Size the widget to SIZE_FRACTION of the window's shorter side, in render-window pixels."""
         size = self.size_for_window(width, height)

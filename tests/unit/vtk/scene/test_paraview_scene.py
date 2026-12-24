@@ -18,7 +18,7 @@ import pytest
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkPolyData
-from vtkmodules.vtkRenderingCore import vtkRenderWindow, vtkRenderWindowInteractor
+from vtkmodules.vtkRenderingCore import vtkCamera, vtkRenderWindow, vtkRenderWindowInteractor
 
 from ansys.visor.viewer.core.errors import UnsupportedInModeError, VisorAddDatasetError
 from ansys.visor.viewer.core.metadata import ExtendedMetadata
@@ -43,6 +43,7 @@ class _FakeSession:
         interactor.SetRenderWindow(window)
         self.render_window = window
         self._interactor = interactor
+        self._camera = vtkCamera()
         self.reported_points = point_count
         self.opened: list[str] = []
         self.shown: list[object] = []
@@ -88,6 +89,9 @@ class _FakeSession:
 
     def read_camera(self):
         return None
+
+    def active_camera(self):
+        return self._camera
 
     def reset_camera(self, bounds):
         pass

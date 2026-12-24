@@ -20,7 +20,8 @@ from __future__ import annotations
 # concrete off-screen-capable window rather than the abstract base.
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
 from vtkmodules.vtkCommonCore import vtkObject
-from vtkmodules.vtkRenderingCore import vtkRenderWindow
+from vtkmodules.vtkInteractionWidgets import vtkWidgetRepresentation
+from vtkmodules.vtkRenderingCore import vtkCamera, vtkRenderWindow
 
 from ansys.visor.viewer.renderer.gpu_selection_picker import GpuSelectionPicker
 from ansys.visor.viewer.renderer.pipeline_renderer import VtkPipelineRenderer
@@ -66,6 +67,18 @@ class ServerRenderer(VtkPipelineRenderer):
         """The window the RCA capture reads."""
         return self._render_window
 
+    def active_camera(self) -> vtkCamera:
+        """The renderer's active camera, which the interactor moves."""
+        return self._vtk_renderer.GetActiveCamera()
+
+    @property
+    def widget_representations(self) -> tuple[vtkWidgetRepresentation, ...]:
+        """The orientation and plane widgets' representations, whose pose and highlight a pointer event can change."""
+        return (
+            self._orientation_widget.representation,
+            self._cross_section_widget.plane_representation,
+        )
+
     def set_viewport_size(self, width: int, height: int) -> None:
         """Resize the window and its interactor to the client canvas in device pixels, and fit the orientation widget to it.
 
@@ -83,11 +96,11 @@ class ServerRenderer(VtkPipelineRenderer):
         self._vtk_renderer.SetBackground(background_rgb)
 
     def record_pipeline_camera(self) -> None:
-        """Record the pipeline camera through the ``sync_camera`` step and publish it.
+        """Record the pipeline camera through the ``sync_camera`` step and publish it; requests no frame.
 
         The step is :meth:`sync_camera`'s without its frame request: the
-        caller is producing a frame already.  Takes no lock; the caller holds
-        the scene lock.
+        caller decides whether the gesture needs a frame.  Takes no lock; the
+        caller holds the scene lock.
         """
         self._write_camera(self._read_pipeline_camera())
         self._publish_camera_record()
@@ -100,8 +113,8 @@ class ServerRenderer(VtkPipelineRenderer):
         bounds and normalises its normal, so reading it would rewrite a loaded
         plane that no drag touched.  The step is
         :meth:`sync_cross_section_plane`'s without its frame request: the
-        caller is producing a frame already.  Takes no lock; the caller holds
-        the scene lock.
+        caller decides whether the gesture needs a frame.  Takes no lock; the
+        caller holds the scene lock.
         """
         if not self._cross_section_widget.take_handle_moved():
             return
