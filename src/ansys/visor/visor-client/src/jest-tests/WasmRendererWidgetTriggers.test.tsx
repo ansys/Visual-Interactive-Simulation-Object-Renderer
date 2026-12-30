@@ -255,7 +255,7 @@ describe('WasmRenderer widget sends: trigger name and settled value', () => {
         const sender = makeSender();
         const { renderer } = await makeRenderer(sender);
 
-        await renderer.setTimeStepAsync(42, 2);
+        await expect(renderer.setTimeStepAsync(42, 2)).resolves.toBe(true);
 
         expect(sender).toHaveBeenCalledTimes(1);
         expect(sender).toHaveBeenCalledWith('set_time_step', {

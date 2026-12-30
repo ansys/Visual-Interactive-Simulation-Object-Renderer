@@ -136,6 +136,7 @@ def _app_state(dataset_states=None, ui=None, **scene_fields) -> RuntimeAppState:
         "cross_section_enabled": False,
         "edges_enabled": False,
         "bounding_box_enabled": False,
+        "simulation_time_in_view_enabled": False,
     }
     fields.update(scene_fields)
     return RuntimeAppState(
@@ -2416,6 +2417,30 @@ def test_set_bounding_box_visibility_applies_to_the_renderer(scene):
     scene.set_bounding_box_visibility(TOGGLE_ON)
 
     assert spy.calls == [("set_bounding_box_visibility", True)]
+
+
+def test_set_simulation_time_in_view_writes_the_store(scene):
+    """Store half: the coordinator records what it was told."""
+    for dataset in scene._dataset_registry.datasets.values():
+        dataset.temporal = None
+    scene.set_simulation_time_in_view(TOGGLE_ON)
+
+    assert scene._simulation_time_in_view_enabled is True
+
+
+def test_set_simulation_time_in_view_pushes_without_render(scene):
+    """CLIENT triggers must not ``Render()``; they push actor state only."""
+    for dataset in scene._dataset_registry.datasets.values():
+        dataset.temporal = None
+    push = MagicMock()
+    scene._renderer.set_simulation_time_overlay_visible = MagicMock()
+    scene._renderer.set_simulation_time_overlay_text = MagicMock()
+    scene._renderer.render = MagicMock(side_effect=AssertionError("render must not run"))
+    with patch.object(scene, "_push_client_after_in_place_data_change", push):
+        scene.set_simulation_time_in_view(TOGGLE_ON)
+
+    push.assert_called_once()
+    scene._renderer.set_simulation_time_overlay_visible.assert_called_once_with(True)
 
 
 def test_set_edges_visible_holds_the_lock_at_the_renderer_call(scene):

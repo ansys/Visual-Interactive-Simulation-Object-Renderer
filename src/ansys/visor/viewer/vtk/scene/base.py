@@ -4,6 +4,7 @@ import json
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Sequence
 
 from trame_server import Server
@@ -39,6 +40,7 @@ from ansys.visor.viewer.vtk.scene.scene_graph_state_builder import SceneGraphSta
 from ansys.visor.viewer.vtk.scene.visor_state_mapper import VisorStateMapper
 from ansys.visor.viewer.vtk.scene_graph import VisorSceneGraph
 from ansys.visor.viewer.vtk.variables.visor_part_variables import VisorPartVariables
+from ansys.visor.viewer.vtk.export.simulation_time_format import format_simulation_time
 from ansys.visor.viewer.vtk.variables.visor_variable_update import VisorVariableUpdate
 
 logger = VisorDefaultLogger(__name__)
@@ -108,6 +110,7 @@ class VisorSceneBase(ABC):
     _cross_section_enabled: bool
     _edges_enabled: bool
     _bounding_box_enabled: bool
+    _simulation_time_in_view_enabled: bool
     _ui_state: RuntimeUIState
     _variable_records: VisorVariableRecords
 
@@ -166,6 +169,7 @@ class VisorSceneBase(ABC):
         self._cross_section_enabled: bool = False
         self._edges_enabled: bool = False
         self._bounding_box_enabled: bool = False
+        self._simulation_time_in_view_enabled: bool = False
 
 
         self._server = server
@@ -300,6 +304,7 @@ class VisorSceneBase(ABC):
                     cross_section_enabled=self._cross_section_enabled,
                     edges_enabled=self._edges_enabled,
                     bounding_box_enabled=self._bounding_box_enabled,
+                    simulation_time_in_view_enabled=self._simulation_time_in_view_enabled,
                     dataset_states=dataset_states,
                     variable_states=self._variable_records.model_copy(deep=True).variables,
                 ),
@@ -403,6 +408,7 @@ class VisorSceneBase(ABC):
                 cross_section_enabled=self._cross_section_enabled,
                 edges_enabled=self._edges_enabled,
                 bounding_box_enabled=self._bounding_box_enabled,
+                simulation_time_in_view_enabled=self._simulation_time_in_view_enabled,
                 dataset_states=self._dataset_registry.runtime_state_dict,
                 variable_states=self._variable_records.model_copy(deep=True).variables,
             ),
@@ -631,22 +637,30 @@ class VisorSceneBase(ABC):
         range already on the mapper.
         """
         with self._vtk_lock:
-            timer = PerfTimer("set_time_step_for_dataset", logger, dataset=dataset_id, step=step)
+            self._load_time_step_for_dataset(dataset_id, step, push_to_client=True)
 
-            with timer.phase("dataset_registry.set_time_step"):
-                self._dataset_registry.set_time_step(dataset_id, step)
+    def _load_time_step_for_dataset(
+        self, dataset_id: int, step: int, *, push_to_client: bool
+    ) -> None:
+        """Apply a time step under ``_vtk_lock``; caller must already hold the lock."""
+        timer = PerfTimer("set_time_step_for_dataset", logger, dataset=dataset_id, step=step)
 
-            dataset_node = self._scene_graph.get_descendant_node(dataset_id)
-            with timer.phase("update_descendant_parts"):
-                dataset_node.refresh_descendant_variable_metadata(include_self=True)
+        with timer.phase("dataset_registry.set_time_step"):
+            self._dataset_registry.set_time_step(dataset_id, step)
 
-            self._sync_variable_records_from_registry_without_reconcile()
-            self._republish_in_place_dataset_pipelines(dataset_id)
+        dataset_node = self._scene_graph.get_descendant_node(dataset_id)
+        with timer.phase("update_descendant_parts"):
+            dataset_node.refresh_descendant_variable_metadata(include_self=True)
 
+        self._sync_variable_records_from_registry_without_reconcile()
+        self._republish_in_place_dataset_pipelines(dataset_id)
+
+        if push_to_client:
             with timer.phase("push_to_client"):
                 self._push_client_after_in_place_data_change()
 
-            timer.log()
+        self._sync_simulation_time_overlay_for_dataset(dataset_id)
+        timer.log()
 
     def _republish_in_place_dataset_pipelines(self, dataset_id: int) -> None:
         """After in-place VTK edits, re-serialize each part pipeline (CLIENT local renderer only)."""
@@ -1157,6 +1171,53 @@ class VisorSceneBase(ABC):
             self._bounding_box_enabled = visible
             self._renderer.set_bounding_box_visibility(visible)
 
+    def set_simulation_time_in_view(self, visible: bool) -> None:
+        """Show or hide the simulation time stamp in the VTK viewport."""
+        with self._vtk_lock:
+            self._simulation_time_in_view_enabled = visible
+            overlay_visible = getattr(self._renderer, "set_simulation_time_overlay_visible", None)
+            if callable(overlay_visible):
+                overlay_visible(visible)
+            if visible:
+                for dataset_id, dataset in self._dataset_registry.datasets.items():
+                    if dataset.temporal is not None:
+                        self._sync_simulation_time_overlay_for_dataset(dataset_id)
+                        break
+            # Trigger handlers run on trame's thread; CLIENT renderers must not call
+            # ``Render()`` here (GLX context is on another thread). Push actor state only.
+            self._push_client_after_in_place_data_change()
+
+    def _sync_simulation_time_overlay_for_dataset(self, dataset_id: int) -> None:
+        """Update the VTK simulation time label from the dataset's active step."""
+        set_text = getattr(self._renderer, "set_simulation_time_overlay_text", None)
+        set_visible = getattr(self._renderer, "set_simulation_time_overlay_visible", None)
+        if not callable(set_text) or not callable(set_visible):
+            return
+        if not self._simulation_time_in_view_enabled:
+            set_visible(False)
+            return
+        dataset = self._dataset_registry.datasets.get(dataset_id)
+        if dataset is None or dataset.temporal is None:
+            set_visible(False)
+            return
+        step = dataset.temporal.current_step
+        value = dataset.temporal.time_values[step]
+        set_text(format_simulation_time(value))
+        set_visible(True)
+
+    def export_animation(self, dataset_id: int, export_path: str, filename: str) -> dict:
+        """Export an animated GIF; *export_path* must be an existing directory on the server."""
+        export_dir = Path(export_path)
+        if not export_dir.is_dir():
+            raise ValueError(f"export_path is not a directory: {export_path}")
+        output_file = export_dir / filename
+        with self._vtk_lock:
+            from ansys.visor.viewer.vtk.export.animation_export import export_temporal_animation
+
+            result = export_temporal_animation(self, dataset_id, output_file)
+        self._push_client_after_in_place_data_change()
+        return result
+
     def set_projection(self, parallel: bool) -> None:
         """Set parallel or perspective projection on the camera record.
 
@@ -1276,6 +1337,8 @@ class VisorSceneBase(ABC):
             self.set_edges_visible(scene.edges_enabled)
         if scene.bounding_box_enabled != self._bounding_box_enabled:
             self.set_bounding_box_visibility(scene.bounding_box_enabled)
+        if scene.simulation_time_in_view_enabled != self._simulation_time_in_view_enabled:
+            self.set_simulation_time_in_view(scene.simulation_time_in_view_enabled)
 
     def _restore_view_state(self, view: RuntimeViewState) -> None:
         """

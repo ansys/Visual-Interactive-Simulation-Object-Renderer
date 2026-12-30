@@ -1,5 +1,6 @@
 import type {
     ColorVariableDescriptor,
+    ExportAnimationResult,
     GeometryPickMode,
     IRenderer,
     NodeId,
@@ -472,8 +473,21 @@ export class ServerRenderer implements IRenderer {
     // A setter called with no argument toggles the cached flag and sends the
     // value it settled on: the payload is always absolute.
 
-    async setTimeStepAsync(datasetId: number, step: number): Promise<void> {
-        await this.#sends.sendSetTimeStepAsync(datasetId, step);
+    async setTimeStepAsync(datasetId: number, step: number): Promise<boolean> {
+        return await this.#sends.sendSetTimeStepAsync(datasetId, step);
+    }
+
+    async exportAnimationAsync(
+        datasetId: number,
+        exportPath: string,
+        filename: string
+    ): Promise<ExportAnimationResult> {
+        const raw = await this.#sends.sendExportAnimationAsync(datasetId, exportPath, filename);
+        const result = (typeof raw === 'object' && raw !== null ? raw : {}) as ExportAnimationResult;
+        if (result.error) {
+            throw new Error(result.error);
+        }
+        return result;
     }
 
     async setCrossSectionVisibilityAsync(visible?: boolean): Promise<void> {
@@ -526,6 +540,22 @@ export class ServerRenderer implements IRenderer {
 
     isBoundingBoxVisible(): boolean {
         return this.#boundingBoxVisible;
+    }
+
+    #simulationTimeInViewEnabled = false;
+
+    async setSimulationTimeInViewAsync(visible?: boolean): Promise<void> {
+        const resolved = visible ?? !this.#simulationTimeInViewEnabled;
+        this.#simulationTimeInViewEnabled = resolved;
+        await this.#sends.sendSimulationTimeInViewAsync(resolved);
+    }
+
+    isSimulationTimeInViewEnabled(): boolean {
+        return this.#simulationTimeInViewEnabled;
+    }
+
+    async applySimulationTimeInViewAsync(visible: boolean): Promise<void> {
+        this.#simulationTimeInViewEnabled = visible;
     }
 
     async setOrthographicModeAsync(enable?: boolean): Promise<void> {

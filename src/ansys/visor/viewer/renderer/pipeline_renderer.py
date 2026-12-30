@@ -25,7 +25,10 @@ from vtkmodules.vtkRenderingCore import (
     vtkRenderWindow,
     vtkRenderWindowInteractor,
 )
+import numpy as np
+from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
 from vtkmodules.vtkRenderingOpenGL2 import vtkGenericOpenGLRenderWindow
+from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
 from ansys.visor.viewer.models.common.visor_camera_state import VisorCameraState
@@ -41,6 +44,7 @@ from ansys.visor.viewer.vtk.widgets.geometry_highlight import GeometryHighlight
 from ansys.visor.viewer.vtk.widgets.visor_bounding_box import VisorBoundingBox
 from ansys.visor.viewer.vtk.widgets.visor_cross_section import VisorCrossSectionWidget
 from ansys.visor.viewer.vtk.widgets.visor_orientation import VisorOrientationWidget
+from ansys.visor.viewer.vtk.widgets.visor_simulation_time_overlay import VisorSimulationTimeOverlay
 
 if TYPE_CHECKING:
     from ansys.visor.viewer.core.visor_enums import VisorVtkVariableType
@@ -78,6 +82,8 @@ class VtkPipelineRenderer(IRenderer):
         self._cross_section_widget = self._initialize_cross_section_widget()
         self._bounding_box_widget = self._initialize_bounding_box_widget()
         self._geometry_highlight = self._initialize_geometry_highlight()
+        self._simulation_time_overlay = VisorSimulationTimeOverlay()
+        self._simulation_time_overlay.attach_to_renderer(self._vtk_renderer)
         self._pixel_scale = self._initial_highlight_pixel_scale()
 
     # ------------------------------------------------------------------
@@ -561,6 +567,40 @@ class VtkPipelineRenderer(IRenderer):
             return
         pick.highlight_with(self._geometry_highlight)
         self._present_geometry_highlight()
+
+    @property
+    def render_window(self) -> vtkRenderWindow:
+        """The VTK render window (for off-screen capture and export)."""
+        return self._render_window
+
+    def set_viewport_size(self, width: int, height: int) -> None:
+        """Resize the off-screen window and fit the orientation widget."""
+        self._render_window_interactor.UpdateSize(width, height)
+        self._orientation_widget.fit_to_window(width, height)
+
+    def set_simulation_time_overlay_visible(self, visible: bool) -> None:
+        """Show or hide the simulation time label in the VTK viewport."""
+        self._simulation_time_overlay.set_visible(visible)
+
+    def set_simulation_time_overlay_text(self, text: str) -> None:
+        """Set the simulation time label text."""
+        self._simulation_time_overlay.set_text(text)
+
+    def capture_rgb_frame(self) -> np.ndarray:
+        """Render and return an RGB uint8 image (rows, cols, 3), origin top-left."""
+        self._render_window.Render()
+        window_to_image = vtkWindowToImageFilter()
+        window_to_image.SetInput(self._render_window)
+        window_to_image.SetInputBufferTypeToRGB()
+        window_to_image.ReadFrontBufferOff()
+        window_to_image.Update()
+        image = window_to_image.GetOutput()
+        width, height, _ = image.GetDimensions()
+        components = image.GetNumberOfPoints()
+        vtk_array = image.GetPointData().GetScalars()
+        flat = vtk_to_numpy(vtk_array).reshape(height, width, -1)
+        # VTK image rows are bottom-up; flip for Pillow and typical viewers.
+        return np.flipud(flat[:, :, :3]).copy()
 
     def set_pixel_scale(self, pixel_scale: float) -> None:
         """Rescale the geometry highlight and the pick miss radius to this many device pixels per CSS pixel; requests no frame and pushes nothing.

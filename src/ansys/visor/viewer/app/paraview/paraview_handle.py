@@ -148,6 +148,10 @@ class VisorParaviewHandle(Visor):
         """Raise UnsupportedInModeError: pvserver time steps are not wired in PARAVIEW mode yet."""
         raise UnsupportedInModeError("set_time_step is not supported in PARAVIEW mode")
 
+    def export_animation(self, dataset_id: int, output_file: str) -> dict:
+        """Raise UnsupportedInModeError: animation export is not wired in PARAVIEW mode yet."""
+        raise UnsupportedInModeError("export_animation is not supported in PARAVIEW mode")
+
     async def save_state(self, state_dir: str) -> None:
         """Save the session's state to state_dir; the call waits on a worker thread, not the event loop."""
         await asyncio.to_thread(self._channel.call, "save_state", state_dir)

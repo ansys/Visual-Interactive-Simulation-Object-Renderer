@@ -252,6 +252,10 @@ class Visor:
         """Select a VTKHDF time step for a temporal dataset."""
         raise NotImplementedError
 
+    def export_animation(self, dataset_id: int, output_file: str) -> dict:
+        """Export an animated GIF for a transient dataset."""
+        raise NotImplementedError
+
     """ Protected Methods """
     @staticmethod
     def _reject_pvserver_outside_paraview(rendering_mode: RenderingMode, pvserver: PvserverAddress | None) -> None:

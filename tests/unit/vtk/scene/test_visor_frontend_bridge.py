@@ -85,6 +85,7 @@ def test_load_push_carries_camera_and_plane_under_the_view():
             cross_section_enabled=False,
             edges_enabled=True,
             bounding_box_enabled=False,
+            simulation_time_in_view_enabled=False,
         ),
     )
     server = FakeServer()

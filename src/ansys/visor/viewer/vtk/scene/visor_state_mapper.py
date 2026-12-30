@@ -74,6 +74,7 @@ class VisorStateMapper:
             cross_section_enabled=scene_state.cross_section_enabled,
             edges_enabled=scene_state.edges_enabled,
             bounding_box_enabled=scene_state.bounding_box_enabled,
+            simulation_time_in_view_enabled=scene_state.simulation_time_in_view_enabled,
             datasets=persisted_dataset_states,
             variable_states=variable_states,
         )

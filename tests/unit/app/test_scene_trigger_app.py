@@ -2,7 +2,7 @@
 
 Coverage targets
 ----------------
-1.  ``LocalApp`` registers exactly these 27 trigger names: the 22 shared ones
+1.  ``LocalApp`` registers exactly these 29 trigger names: the 24 shared ones
     defined on ``SceneTriggerApp`` plus its own five local-only ones.
     Neither a missing nor a doubled registration passes this.
 2.  ``LocalApp`` seeds ``rendering_mode`` into server state as ``"client"``
@@ -30,7 +30,7 @@ from ansys.visor.viewer.models.common.visor_camera_state import VisorCameraState
 from ansys.visor.viewer.models.runtime.picking.geometry_pick import EdgePick
 from ansys.visor.viewer.vtk.picking.part_cell_hit import PickView
 
-# The exact 27 trigger names LocalApp registers: the 22 names shared with
+# The exact 29 trigger names LocalApp registers: the 24 names shared with
 # every rendering mode, plus LocalApp's own five local-only ones.  Written
 # out by hand, not derived from the production trigger list, so a missing or
 # a doubled registration fails this rather than following along.
@@ -47,11 +47,13 @@ LOCAL_APP_TRIGGER_NAMES = sorted(
         "set_part_color_variable",
         "clear_part_color_variable",
         "set_time_step",
+        "export_animation",
         "set_variable_range",
         "sync_camera",
         "set_cross_section_visibility",
         "set_edges_visible",
         "set_bounding_box_visibility",
+        "set_simulation_time_in_view",
         "set_projection",
         "sync_cross_section_plane",
         "set_panel_top_left_panel_collapsed",

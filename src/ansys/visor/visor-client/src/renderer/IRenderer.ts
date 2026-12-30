@@ -59,6 +59,16 @@ export type ColorVariableDescriptor = Readonly<{
  */
 export type TrameTriggerSender = (triggerName: string, payload: unknown) => Promise<unknown>;
 
+export type ExportAnimationResult = Readonly<{
+    path?: string;
+    frame_count?: number;
+    fps?: number;
+    width?: number;
+    height?: number;
+    simulation_time_shown?: boolean;
+    error?: string;
+}>;
+
 /** One part's target visibility within a batched send. */
 export interface PartVisibility {
     readonly nodeId: NodeId;
@@ -214,6 +224,12 @@ export interface IRenderer {
     setCrossSectionNormalAsync(normal: readonly number[]): Promise<void>;
 
     setBoundingBoxVisibilityAsync(visible?: boolean): Promise<void>;
+
+    setSimulationTimeInViewAsync(visible?: boolean): Promise<void>;
+
+    isSimulationTimeInViewEnabled(): boolean;
+
+    applySimulationTimeInViewAsync(visible: boolean): Promise<void>;
     /** Show or hide the widget; send nothing. */
     applyBoundingBoxVisibilityAsync(visible: boolean): Promise<void>;
     /** Whether the bounding-box outline is shown. See contract note above. */
@@ -230,7 +246,14 @@ export interface IRenderer {
      */
     isOrthographicEnabled(): boolean;
 
-    setTimeStepAsync(datasetId: number, step: number): Promise<void>;
+    /** Returns false when the Trame trigger could not be sent (e.g. WebSocket closed). */
+    setTimeStepAsync(datasetId: number, step: number): Promise<boolean>;
+
+    exportAnimationAsync(
+        datasetId: number,
+        exportPath: string,
+        filename: string
+    ): Promise<ExportAnimationResult>;
 
     setEdgeVisibilityGlobalAsync(visible?: boolean): Promise<void>;
     /** Show or hide the widget; send nothing. */

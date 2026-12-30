@@ -9,7 +9,7 @@ from ansys.visor.viewer.models.runtime.vtk.runtime_vtk_info import RuntimeVTKInf
 from ansys.visor.viewer.models.runtime.vtk.scene_graph_node_info import SceneGraphNodeInfo
 
 # Bumped whenever the scene-details wire shape changes incompatibly.
-SCENE_DETAILS_SCHEMA_VERSION: int = 4
+SCENE_DETAILS_SCHEMA_VERSION: int = 5
 
 
 class VisorSceneDetails(BaseModel):

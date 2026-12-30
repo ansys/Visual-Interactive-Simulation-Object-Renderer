@@ -154,3 +154,17 @@ class SaveStateProps(BaseModel):
 class LoadStateProps(BaseModel):
     """Input for loading a saved state into the visualizer instance."""
     state_dir: str = Field(..., description="Path to directory to load the state from", examples=["path/to/state_dir"])
+
+
+class ExportAnimationProps(BaseModel):
+    """Input for exporting a transient dataset animation to disk."""
+    export_path: str = Field(
+        ...,
+        description="Directory to write the animation file into",
+        examples=["/tmp/visor_exports"],
+    )
+    filename: str = Field(
+        ...,
+        description="Output file name (``.gif`` extension recommended)",
+        examples=["transient_animation.gif"],
+    )

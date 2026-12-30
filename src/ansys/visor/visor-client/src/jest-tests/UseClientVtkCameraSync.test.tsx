@@ -44,7 +44,7 @@ function mockSettle(origin: CameraOrigin) {
 /** A minimal v4 scene-details payload: one root node and a complete wasm annotation. */
 function mockSceneDetailsPayload() {
     return {
-        schemaVersion: 4,
+        schemaVersion: 5,
         ui: {},
         scene: { unit: '', orthographicEnabled: null },
         vtkInfo: {

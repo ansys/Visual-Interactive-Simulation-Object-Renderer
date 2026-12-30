@@ -13,7 +13,7 @@ import type { VisorArgs } from '../hooks/useVisorArgs';
 /** A minimal v4 scene-details payload as a server-rendering server delivers it: no renderer annotation. */
 function sceneDetailsPayload() {
     return {
-        schemaVersion: 4,
+        schemaVersion: 5,
         ui: {},
         scene: { unit: '', orthographicEnabled: null },
         vtkInfo: {

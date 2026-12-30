@@ -41,7 +41,7 @@ describe('SchemaVersion', () => {
 
     test('scene details with a null orthographicEnabled parse and leave it undefined', () => {
         const details = new VisorSceneDetails({
-            schemaVersion: 4,
+            schemaVersion: 5,
             ui: {},
             scene: { unit: '', orthographicEnabled: null },
             vtkInfo: {
