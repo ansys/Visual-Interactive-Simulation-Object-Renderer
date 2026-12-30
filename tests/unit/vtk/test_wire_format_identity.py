@@ -445,7 +445,7 @@ def test_scene_details_json_carries_every_record_key_and_no_null():
     payload = json.loads(scene.get_scene_details_json())
 
     assert set(payload) == {"schemaVersion", "ui", "scene", "vtkInfo"}
-    assert payload["schemaVersion"] == 4
+    assert payload["schemaVersion"] == 5
     assert set(payload["ui"]) == {
         "darkTheme",
         "panelTopLeftPanelCollapsed",

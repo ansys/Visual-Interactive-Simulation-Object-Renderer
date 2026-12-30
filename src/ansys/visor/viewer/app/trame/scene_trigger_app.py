@@ -23,6 +23,7 @@ from ansys.visor.viewer.models.runtime.requests.part_batch_payloads import (
     SetPartsVisibilityPayload,
 )
 from ansys.visor.viewer.models.runtime.requests.sync_camera_payload import SyncCameraPayload
+from ansys.visor.viewer.models.runtime.requests.export_animation_payload import ExportAnimationPayload
 from ansys.visor.viewer.models.runtime.requests.time_step_payload import SetTimeStepPayload
 from ansys.visor.viewer.models.runtime.requests.variable_range_payload import SetVariableRangePayload
 from ansys.visor.viewer.models.runtime.requests.widget_state_payloads import (
@@ -34,6 +35,7 @@ from ansys.visor.viewer.models.runtime.requests.widget_state_payloads import (
     SetPanelTopRightPanelCollapsedPayload,
     SetPanelTopRightTabIndexPayload,
     SetProjectionPayload,
+    SetSimulationTimeInViewPayload,
     SyncCrossSectionPlanePayload,
 )
 
@@ -106,6 +108,10 @@ class SceneMutationApi(Protocol):
     def set_geometry_highlight(self, pick: GeometryPick) -> None: ...
 
     def set_time_step(self, dataset_id: int, step: int) -> None: ...
+
+    def set_simulation_time_in_view(self, visible: bool) -> None: ...
+
+    def export_animation(self, dataset_id: int, export_path: str, filename: str) -> dict: ...
 
 
 # ----------------------------------------------------------------------
@@ -521,6 +527,18 @@ class SceneTriggerApp(ABC):
             return
         api.set_time_step(payload.dataset_id, payload.step)
 
+    @trigger("export_animation")
+    @parse_payload(ExportAnimationPayload)
+    def export_animation(self, payload):
+        """Frontend -> Backend: write an animated GIF for a transient dataset."""
+        api = self._mutation_api("export_animation", payload)
+        if api is None:
+            return {"error": "Scene coordinator unavailable"}
+        try:
+            return api.export_animation(payload.dataset_id, payload.export_path, payload.filename)
+        except (ValueError, RuntimeError) as exc:
+            return {"error": str(exc)}
+
     @trigger("set_cross_section_visibility")
     @parse_payload(SetCrossSectionVisibilityPayload)
     def set_cross_section_visibility(self, payload) -> None:
@@ -547,6 +565,15 @@ class SceneTriggerApp(ABC):
         if api is None:
             return
         api.set_bounding_box_visibility(payload.visible)
+
+    @trigger("set_simulation_time_in_view")
+    @parse_payload(SetSimulationTimeInViewPayload)
+    def set_simulation_time_in_view(self, payload) -> None:
+        """Frontend -> Backend: show or hide the simulation time stamp in the viewport."""
+        api = self._mutation_api("set_simulation_time_in_view", payload)
+        if api is None:
+            return
+        api.set_simulation_time_in_view(payload.visible)
 
     @trigger("set_projection")
     @parse_payload(SetProjectionPayload)

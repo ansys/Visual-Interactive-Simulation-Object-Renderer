@@ -1,7 +1,7 @@
-import threading
 from typing import TYPE_CHECKING, Callable
 
 from ansys.visor.viewer.core.visor_logging import VisorDefaultLogger
+from ansys.visor.viewer.renderer.gl_context_lock import GlContextLock
 from ansys.visor.viewer.core.visor_types import VisorDatasetType
 from ansys.visor.viewer.vtk.io.client_dataset_normalizer import ClientDatasetNormalizer
 from ansys.visor.viewer.vtk.scene.base import VisorSceneBase
@@ -51,7 +51,12 @@ class VisorLocalScene(VisorSceneBase):
         self._locator_step_posted = False
         try:
             vtk_renderer = VisorLocalRenderer(server)
-            super().__init__(server, dark_mode, renderer=vtk_renderer, vtk_lock=threading.RLock())
+            super().__init__(
+                server,
+                dark_mode,
+                renderer=vtk_renderer,
+                vtk_lock=GlContextLock(vtk_renderer.render_window),
+            )
             self._frontend_bridge = VisorFrontendBridge(server, self._renderer.frontend_ref_name)
         except RuntimeError as e:
             msg = f"Failed to initialize VTK pipeline: {e}"

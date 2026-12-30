@@ -1,6 +1,7 @@
 import {
     CameraOrigin,
     ColorVariableDescriptor,
+    ExportAnimationResult,
     GeometryPickMode,
     IRenderer,
     NodeId,
@@ -479,8 +480,40 @@ export class WasmRenderer implements IRenderer {
         await this.#crossSectionWidget.setNormalAsync(normal as number[]);
     }
 
-    async setTimeStepAsync(datasetId: number, step: number): Promise<void> {
-        await this.#sends.sendSetTimeStepAsync(datasetId, step);
+    async setTimeStepAsync(datasetId: number, step: number): Promise<boolean> {
+        return await this.#sends.sendSetTimeStepAsync(datasetId, step);
+    }
+
+    async exportAnimationAsync(
+        datasetId: number,
+        exportPath: string,
+        filename: string
+    ): Promise<ExportAnimationResult> {
+        const raw = await this.#sends.sendExportAnimationAsync(datasetId, exportPath, filename);
+        const result = (typeof raw === 'object' && raw !== null ? raw : {}) as ExportAnimationResult;
+        if (result.error) {
+            throw new Error(result.error);
+        }
+        return result;
+    }
+
+    #simulationTimeInViewEnabled = false;
+
+    async setSimulationTimeInViewAsync(visible?: boolean): Promise<void> {
+        if (visible !== undefined) {
+            this.#simulationTimeInViewEnabled = visible;
+        } else {
+            this.#simulationTimeInViewEnabled = !this.#simulationTimeInViewEnabled;
+        }
+        await this.#sends.sendSimulationTimeInViewAsync(this.#simulationTimeInViewEnabled);
+    }
+
+    isSimulationTimeInViewEnabled(): boolean {
+        return this.#simulationTimeInViewEnabled;
+    }
+
+    async applySimulationTimeInViewAsync(visible: boolean): Promise<void> {
+        this.#simulationTimeInViewEnabled = visible;
     }
 
     async setBoundingBoxVisibilityAsync(visible?: boolean): Promise<void> {

@@ -1,6 +1,7 @@
 import { AwcIcons } from '../AwcIcons';
 import { VisorFrontend, TemporalTimeSeriesInfo } from '../../VisorFrontend.tsx';
 import { makeTooltip } from '../../utils/Tooltip';
+import { SimulationTimeViewportLabel } from '../SimulationTimeViewportLabel.ts';
 import { formatSimulationTime, simulationTimeExtents } from '../../utils/timeSeriesUi';
 
 const PLAY_INTERVAL_MS = 400;
@@ -97,7 +98,72 @@ export function mountTimeControlsTab(
     timeSlider.style.width = '100%';
     sliderRow.append(sliderExtents, timeSlider);
 
-    body.append(transportRow, stepRow, timeValueRow, sliderRow);
+    const showInViewRow = document.createElement('label');
+    showInViewRow.className = 'margin-top';
+    showInViewRow.style.display = 'flex';
+    showInViewRow.style.alignItems = 'center';
+    showInViewRow.style.gap = '6px';
+    const showInViewCheckbox = document.createElement('input');
+    showInViewCheckbox.type = 'checkbox';
+    const showInViewText = document.createElement('span');
+    showInViewText.textContent = 'Show simulation time in view';
+    showInViewRow.append(showInViewCheckbox, showInViewText);
+
+    const exportSection = document.createElement('div');
+    exportSection.className = 'margin-top';
+    exportSection.style.cssText = 'border-top: 1px solid rgba(128,128,128,0.35); padding-top: 8px;';
+    const exportHeading = document.createElement('div');
+    exportHeading.style.cssText = 'font-size: 11px; margin-bottom: 6px;';
+    exportHeading.textContent = 'Export animation';
+    const exportPathLabel = document.createElement('label');
+    exportPathLabel.style.display = 'block';
+    exportPathLabel.style.fontSize = '10px';
+    exportPathLabel.textContent = 'Folder on Visor server';
+    const exportPathInput = document.createElement('input');
+    exportPathInput.type = 'text';
+    exportPathInput.placeholder = '/tmp/visor_exports';
+    exportPathInput.style.cssText = 'width: 100%; margin: 4px 0 8px; box-sizing: border-box;';
+    const filenameLabel = document.createElement('label');
+    filenameLabel.style.display = 'block';
+    filenameLabel.style.fontSize = '10px';
+    filenameLabel.textContent = 'File name';
+    const filenameInput = document.createElement('input');
+    filenameInput.type = 'text';
+    filenameInput.placeholder = 'animation.gif';
+    filenameInput.value = 'animation.gif';
+    filenameInput.style.cssText = 'width: 100%; margin: 4px 0 8px; box-sizing: border-box;';
+    const exportHint = document.createElement('div');
+    exportHint.style.cssText = 'font-size: 10px; opacity: 0.85; margin-bottom: 8px;';
+    exportHint.textContent =
+        'Uses the current view. Resolution 1280×720, 10 fps, GIF. Paths are on the machine running Visor.';
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className = 'button small expanded theme-hover-background-3';
+    exportBtn.textContent = 'Export';
+    const exportStatus = document.createElement('div');
+    exportStatus.style.cssText = 'font-size: 10px; margin-top: 6px; min-height: 1.2em;';
+    const transportStatus = document.createElement('div');
+    transportStatus.style.cssText = 'font-size: 10px; margin-top: 6px; min-height: 1.2em; color: #e07070;';
+    exportSection.append(
+        exportHeading,
+        exportPathLabel,
+        exportPathInput,
+        filenameLabel,
+        filenameInput,
+        exportHint,
+        exportBtn,
+        exportStatus
+    );
+
+    body.append(
+        transportRow,
+        transportStatus,
+        stepRow,
+        timeValueRow,
+        sliderRow,
+        showInViewRow,
+        exportSection
+    );
     panelElem.append(staticMessage, body);
 
     const cleanupTooltips: Array<() => void> = [
@@ -113,6 +179,25 @@ export function mountTimeControlsTab(
     let playing = false;
     let playTimer: ReturnType<typeof setTimeout> | null = null;
     let playPauseTooltipCleanup: (() => void) | null = null;
+    let showTimeInView = visorState.isSimulationTimeInViewEnabled();
+    showInViewCheckbox.checked = showTimeInView;
+    let exporting = false;
+    const viewportTimeLabel = new SimulationTimeViewportLabel(panelElem);
+
+    const syncExportControlsDisabled = () => {
+        const locked = exporting || playing || scrubbing || temporal == null;
+        exportBtn.disabled = locked;
+        exportPathInput.disabled = locked;
+        filenameInput.disabled = locked;
+        exportBtn.style.opacity = locked ? '0.5' : '1';
+        exportBtn.style.cursor = locked ? 'default' : 'pointer';
+    };
+
+    const syncViewportTimeLabel = () => {
+        const value =
+            temporal != null ? temporal.timeStepValues[temporal.timeStepIndex] : undefined;
+        viewportTimeLabel.sync(showTimeInView, value);
+    };
 
     const setTabEnabled = (enabled: boolean) => {
         tabElem.style.opacity = enabled ? '1' : '0.45';
@@ -190,6 +275,61 @@ export function mountTimeControlsTab(
             timeValueSelect.value = String(stepIndex);
         }
         syncTransportDisabled();
+        syncViewportTimeLabel();
+        syncExportControlsDisabled();
+    };
+
+    exportBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (temporal == null || exporting) {
+            return;
+        }
+        const exportPath = exportPathInput.value.trim();
+        const filename = filenameInput.value.trim();
+        if (!exportPath || !filename) {
+            exportStatus.textContent = 'Enter a server folder and file name.';
+            exportStatus.style.color = '#f0a030';
+            return;
+        }
+        stopPlaying();
+        exporting = true;
+        exportStatus.textContent = 'Exporting…';
+        exportStatus.style.color = '';
+        syncExportControlsDisabled();
+        syncTransportDisabled();
+        void (async () => {
+            try {
+                const result = await visorState.exportAnimationAsync(
+                    temporal!.datasetId,
+                    exportPath,
+                    filename
+                );
+                exportStatus.style.color = '#6ec96e';
+                exportStatus.textContent = `Saved ${result.frame_count ?? '?'} frames to ${result.path ?? filename}`;
+                const refreshed = visorState.getTemporalTimeSeriesInfo();
+                if (refreshed != null) {
+                    temporal = refreshed;
+                    stepIndex = refreshed.timeStepIndex;
+                }
+                syncControlsFromState();
+                await visorState.render();
+            } catch (err) {
+                exportStatus.style.color = '#e07070';
+                exportStatus.textContent =
+                    err instanceof Error ? err.message : 'Export failed.';
+            } finally {
+                exporting = false;
+                syncExportControlsDisabled();
+                syncTransportDisabled();
+            }
+        })();
+    };
+
+    showInViewCheckbox.onchange = () => {
+        showTimeInView = showInViewCheckbox.checked;
+        void visorState.setSimulationTimeInViewAsync(showTimeInView).then(() => {
+            syncViewportTimeLabel();
+        });
     };
 
     const goToStep = async (targetStep: number) => {
@@ -201,8 +341,16 @@ export function mountTimeControlsTab(
         }
         scrubbing = true;
         syncTransportDisabled();
+        syncExportControlsDisabled();
         try {
-            await visorState.setTimeStepAsync(temporal.datasetId, targetStep);
+            const sent = await visorState.setTimeStepAsync(temporal.datasetId, targetStep);
+            if (!sent) {
+                transportStatus.textContent =
+                    'Lost connection to Visor. Restart the server and reload this page.';
+                stopPlaying();
+                return;
+            }
+            transportStatus.textContent = '';
             stepIndex = targetStep;
             temporal = { ...temporal, timeStepIndex: targetStep };
             syncControlsFromState();
@@ -210,6 +358,7 @@ export function mountTimeControlsTab(
         } finally {
             scrubbing = false;
             syncTransportDisabled();
+            syncExportControlsDisabled();
         }
     };
 
@@ -221,6 +370,7 @@ export function mountTimeControlsTab(
         }
         mountPlayPauseButton();
         syncTransportDisabled();
+        syncExportControlsDisabled();
     };
 
     const scheduleNextPlaybackFrame = () => {
@@ -246,6 +396,7 @@ export function mountTimeControlsTab(
         playing = true;
         mountPlayPauseButton();
         syncTransportDisabled();
+        syncExportControlsDisabled();
         scheduleNextPlaybackFrame();
     };
 
@@ -357,12 +508,14 @@ export function mountTimeControlsTab(
     };
 
     setTabEnabled(false);
+    syncExportControlsDisabled();
 
     return {
         refreshForPartIds,
         dispose: () => {
             stopPlaying();
             playPauseTooltipCleanup?.();
+            viewportTimeLabel.dispose();
             for (const fn of cleanupTooltips) {
                 fn();
             }

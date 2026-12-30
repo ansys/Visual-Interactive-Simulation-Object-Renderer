@@ -1,5 +1,6 @@
 """FastAPI-based service for managing Visor visualizer instances"""
 
+import asyncio
 import functools
 from typing import Tuple
 
@@ -15,6 +16,7 @@ from fastapi import (
 import ansys.visor.viewer.core.errors as errors
 from ansys.visor.viewer import Visor
 from ansys.visor.viewer.api.models import (
+    ExportAnimationProps,
     Info,
     InitProps,
     LoadStateProps,
@@ -161,6 +163,7 @@ class VisorAPI:
         self.app.get("/{dataset_id}/list_variables")(self.list_variables)
         self.app.post("/{dataset_id}/update_variables")(self.update_variables)
         self.app.post("/{dataset_id}/set_time_step")(self.set_time_step)
+        self.app.post("/{dataset_id}/export_animation")(self.export_animation)
         self.app.post("/save_state")(self.save_state)
         self.app.post("/load_state")(self.load_state)
         self.app.get("/health")(self.health_live)
@@ -403,6 +406,35 @@ class VisorAPI:
 
         self.visualizer.set_time_step(dataset_id, props.step)
         return {"time_step_index": props.step}
+
+    @handle_exceptions
+    async def export_animation(
+        self, dataset_id: int, props: ExportAnimationProps = Body(...)
+    ):
+        """Export an animated GIF for a transient dataset using the current view."""
+        if self.visualizer is None:
+            msg = "No active Visor instance. Please initialize and start the server first."
+            logger.error(msg)
+            raise HTTPException(status_code=503, detail=msg)
+
+        from pathlib import Path
+
+        export_dir = Path(props.export_path)
+        if not export_dir.is_dir():
+            msg = f"export_path is not a directory: {props.export_path}"
+            logger.error(msg)
+            raise HTTPException(status_code=422, detail=msg)
+
+        output_file = export_dir / props.filename
+        try:
+            result = await asyncio.to_thread(
+                self.visualizer.export_animation, dataset_id, str(output_file)
+            )
+        except (ValueError, RuntimeError) as exc:
+            msg = str(exc)
+            logger.error(msg)
+            raise HTTPException(status_code=422, detail=msg)
+        return result
 
     @handle_exceptions
     async def save_state(self, save_props: SaveStateProps = Body(

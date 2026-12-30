@@ -21,6 +21,7 @@ def _scene(**overrides) -> RuntimeSceneState:
         "cross_section_enabled": False,
         "edges_enabled": False,
         "bounding_box_enabled": False,
+        "simulation_time_in_view_enabled": False,
     }
     fields.update(overrides)
     return RuntimeSceneState(**fields)

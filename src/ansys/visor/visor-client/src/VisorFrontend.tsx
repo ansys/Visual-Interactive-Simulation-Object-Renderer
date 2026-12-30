@@ -10,7 +10,7 @@ import { TreeViewUtil } from './treeview/TreeView.tsx';
 import { StateInput } from './state/appstate/VisorStateCommon.tsx';
 import VisorVtkSceneNode from './state/appstate/vtkInfo/VisorVtkSceneNode.tsx';
 import { IRenderer, VisorCameraState } from './renderer/IRenderer';
-import type { PickGeometryResult, TrameTriggerSender } from './renderer/IRenderer';
+import type { ExportAnimationResult, PickGeometryResult, TrameTriggerSender } from './renderer/IRenderer';
 import { ViewerClickDispatcher } from './input/ViewerClickDispatcher';
 import { LatestPickSequencer, STALE } from './input/LatestPickSequencer';
 import { Panel_TopRight_Util } from './components/ui-panels/Panel_TopRight_Util.tsx';
@@ -19,6 +19,8 @@ import { FullscreenWidget } from './widgets/fullscreenWidget.ts';
 import { UiScaffoldUtil } from './components/UiScaffold.tsx';
 
 export type { VisorCameraState } from './renderer/IRenderer';
+
+export type { ExportAnimationResult } from './renderer/IRenderer.ts';
 
 export type TemporalTimeSeriesInfo = {
     datasetId: number;
@@ -340,6 +342,9 @@ export class VisorFrontend {
             renderer.setCrossSectionVisibilityAsync(visible);
         this.setBoundingBoxVisibilityAsync = (visible) =>
             renderer.setBoundingBoxVisibilityAsync(visible);
+        this.setSimulationTimeInViewAsync = (visible) =>
+            renderer.setSimulationTimeInViewAsync(visible);
+        this.isSimulationTimeInViewEnabled = () => renderer.isSimulationTimeInViewEnabled();
         this.setOrthographicModeAsync = async () => {
             await renderer.setOrthographicModeAsync();
             const uiScaffold = await uiScaffoldUtilPromise;
@@ -349,9 +354,14 @@ export class VisorFrontend {
         this.getTemporalTimeSeriesInfoForPartIds = (partIds) =>
             resolveTemporalForPartIds(deliveredScene, partIds);
         this.setTimeStepAsync = async (datasetId, step) => {
-            await renderer.setTimeStepAsync(datasetId, step);
-            setDeliveredTimeStepIndex(deliveredScene, datasetId, step);
+            const sent = await renderer.setTimeStepAsync(datasetId, step);
+            if (sent) {
+                setDeliveredTimeStepIndex(deliveredScene, datasetId, step);
+            }
+            return sent;
         };
+        this.exportAnimationAsync = (datasetId, exportPath, filename) =>
+            renderer.exportAnimationAsync(datasetId, exportPath, filename);
         this.getAppStateAsync = async (keyedByName) => {
             const appState = new VisorAppState();
             const uiState = appState.ui;
@@ -372,6 +382,7 @@ export class VisorFrontend {
             sceneState.setCrossSectionEnabled(renderer.isCrossSectionVisible());
             sceneState.setEdgesEnabled(renderer.areEdgesVisibleGlobally());
             sceneState.setBoundingBoxEnabled(renderer.isBoundingBoxVisible());
+            sceneState.setSimulationTimeInViewEnabled(renderer.isSimulationTimeInViewEnabled());
             const currentCameraState = await renderer.getCameraStateAsync();
             sceneState.camera.setPosition(currentCameraState.position as number[]);
             sceneState.camera.setFocalPoint(currentCameraState.focalPoint as number[]);
@@ -486,6 +497,12 @@ export class VisorFrontend {
             if (sceneState.boundingBoxEnabled !== undefined) {
                 const promise = renderer.applyBoundingBoxVisibilityAsync(
                     sceneState.boundingBoxEnabled
+                );
+                promises.push(promise);
+            }
+            if (sceneState.simulationTimeInViewEnabled !== undefined) {
+                const promise = renderer.applySimulationTimeInViewAsync(
+                    sceneState.simulationTimeInViewEnabled
                 );
                 promises.push(promise);
             }
@@ -669,6 +686,8 @@ export class VisorFrontend {
     addFrameRenderedListener: (handler: (fps: number) => void) => () => void;
     setCrossSectionVisibilityAsync: (visible?: boolean) => Promise<void>;
     setBoundingBoxVisibilityAsync: (visible?: boolean) => Promise<void>;
+    setSimulationTimeInViewAsync: (visible?: boolean) => Promise<void>;
+    isSimulationTimeInViewEnabled: () => boolean;
     /** Show, hide or toggle edges on every part. */
     setEdgeVisibilityGlobalAsync: (visible?: boolean | undefined) => Promise<void>;
     setOrthographicModeAsync: (enable?: boolean) => Promise<void>;
@@ -676,7 +695,12 @@ export class VisorFrontend {
     getTemporalTimeSeriesInfoForPartIds: (
         partIds: readonly number[]
     ) => TemporalTimeSeriesInfo | null;
-    setTimeStepAsync: (datasetId: number, step: number) => Promise<void>;
+    setTimeStepAsync: (datasetId: number, step: number) => Promise<boolean>;
+    exportAnimationAsync: (
+        datasetId: number,
+        exportPath: string,
+        filename: string
+    ) => Promise<ExportAnimationResult>;
     getAppStateAsync: (keyedByName?: boolean) => Promise<VisorAppState>;
     setAppStateAsync: (state?: StateInput<VisorAppState>, updateUI?: boolean) => Promise<void>;
     /** Swap the held variable records and refresh the legend from them. */

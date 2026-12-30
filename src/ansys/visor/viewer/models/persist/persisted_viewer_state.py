@@ -42,6 +42,7 @@ class PersistedViewerStateV1(BaseModel):
                         camera: VisorCameraState | None = None,
                         cross_section: VisorCrossSectionState | None = None,
                         *,
+                        simulation_time_in_view_enabled: bool | None = None,
                         variable_states: Dict[str, "VisorVariableState"],
                         ) -> "PersistedViewerStateV1":
         """
@@ -65,6 +66,7 @@ class PersistedViewerStateV1(BaseModel):
             cross_section_enabled=cross_section_enabled,
             edges_enabled=edges_enabled,
             bounding_box_enabled=bounding_box_enabled,
+            simulation_time_in_view_enabled=simulation_time_in_view_enabled,
             dataset_states=datasets,
             variable_states=variable_states,
         )

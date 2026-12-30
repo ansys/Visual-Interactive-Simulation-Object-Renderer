@@ -12,7 +12,13 @@ from ansys.visor.viewer.models.runtime.dataset.runtime_dataset_state import (
 )
 
 #: The scene-level fields a loaded file can set, each resolved by the overlay rule.
-_OVERLAID_FIELDS = ("unit", "cross_section_enabled", "edges_enabled", "bounding_box_enabled")
+_OVERLAID_FIELDS = (
+    "unit",
+    "cross_section_enabled",
+    "edges_enabled",
+    "bounding_box_enabled",
+    "simulation_time_in_view_enabled",
+)
 
 
 class RuntimeSceneState(BaseModel):
@@ -30,6 +36,7 @@ class RuntimeSceneState(BaseModel):
     cross_section_enabled: bool = Field(alias="crossSectionEnabled")
     edges_enabled: bool = Field(alias="edgesEnabled")
     bounding_box_enabled: bool = Field(alias="boundingBoxEnabled")
+    simulation_time_in_view_enabled: bool = Field(alias="simulationTimeInViewEnabled")
     dataset_states: Dict[int, "RuntimeDatasetState"] = Field(default_factory=dict, alias="datasetStates")
     # The server's variable records (see VisorSceneBase._variable_records); never taken from the browser.
     variable_states: Dict[str, "VisorVariableRecord"] = Field(default_factory=dict, alias="variableStates")
@@ -42,6 +49,7 @@ class RuntimeSceneState(BaseModel):
             cross_section_enabled=False,
             edges_enabled=False,
             bounding_box_enabled=False,
+            simulation_time_in_view_enabled=False,
             orthographic_enabled=None,
         )
 

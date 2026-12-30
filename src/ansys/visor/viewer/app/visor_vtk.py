@@ -430,6 +430,17 @@ class VisorVTK(Visor):
         self._scene.set_time_step_for_dataset(dataset_id, step)
         logger.info(f"Time step {step} applied for dataset {dataset_id}")
 
+    @handle_errors("export animation")
+    @require_server_on
+    def export_animation(self, dataset_id: int, output_file: str) -> dict:
+        """Export an animated GIF for a transient dataset."""
+        from pathlib import Path
+
+        result = self._scene.export_animation(dataset_id, str(Path(output_file).parent), Path(output_file).name)
+        self._post_scene_change_hook()
+        logger.info("Exported animation for dataset %s to %s", dataset_id, result.get("path"))
+        return result
+
     @require_server_on
     async def save_state(self, state_dir: str) -> None:
         """

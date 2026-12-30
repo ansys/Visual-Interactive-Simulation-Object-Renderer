@@ -33,7 +33,7 @@ jest.mock('../hooks/useRenderingMode', () => ({
 /** A minimal v4 scene-details payload whose delivered theme is light. */
 function mockSceneDetailsPayload() {
     return {
-        schemaVersion: 4,
+        schemaVersion: 5,
         ui: { darkTheme: false },
         scene: { unit: '', orthographicEnabled: null },
         vtkInfo: {

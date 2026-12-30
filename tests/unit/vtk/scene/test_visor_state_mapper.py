@@ -89,6 +89,7 @@ def _app_state(camera=None, **scene_fields) -> RuntimeAppState:
         "cross_section_enabled": False,
         "edges_enabled": False,
         "bounding_box_enabled": False,
+        "simulation_time_in_view_enabled": False,
     }
     fields.update(scene_fields)
     return RuntimeAppState(

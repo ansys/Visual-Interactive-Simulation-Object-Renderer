@@ -185,8 +185,16 @@ export class NullRenderer implements IRenderer {
         // no-op
     }
 
-    async setTimeStepAsync(_datasetId: number, _step: number): Promise<void> {
-        // no-op
+    async setTimeStepAsync(_datasetId: number, _step: number): Promise<boolean> {
+        return true;
+    }
+
+    async exportAnimationAsync(
+        _datasetId: number,
+        _exportPath: string,
+        _filename: string
+    ): Promise<never> {
+        throw new Error('Export animation is unavailable in this renderer.');
     }
 
     async setCrossSectionVisibilityAsync(_visible?: boolean): Promise<void> {
@@ -226,6 +234,18 @@ export class NullRenderer implements IRenderer {
     }
 
     async applyBoundingBoxVisibilityAsync(_visible: boolean): Promise<void> {
+        // no-op
+    }
+
+    async setSimulationTimeInViewAsync(_visible?: boolean): Promise<void> {
+        // no-op
+    }
+
+    isSimulationTimeInViewEnabled(): boolean {
+        return false;
+    }
+
+    async applySimulationTimeInViewAsync(_visible: boolean): Promise<void> {
         // no-op
     }
 

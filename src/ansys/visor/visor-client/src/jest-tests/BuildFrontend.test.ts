@@ -13,7 +13,7 @@ import { SchemaVersionMismatchError } from '../state/appstate/VisorSceneDetails.
 /** A minimal v4 scene-details payload with no renderer annotation. */
 function sceneDetailsPayload() {
     return {
-        schemaVersion: 4,
+        schemaVersion: 5,
         ui: {},
         scene: { unit: '', orthographicEnabled: null },
         vtkInfo: {

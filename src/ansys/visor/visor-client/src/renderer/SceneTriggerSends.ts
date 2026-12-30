@@ -62,14 +62,16 @@ export class SceneTriggerSends {
     async #sendWidgetTriggerAsync(
         triggerName: string,
         payload: Record<string, unknown>
-    ): Promise<void> {
+    ): Promise<boolean> {
         if (this.#triggerSender == null) {
-            return;
+            return false;
         }
         try {
             await this.#triggerSender(triggerName, payload);
+            return true;
         } catch (err) {
             console.error(`[VISOR] widget trigger send failed: trigger='${triggerName}'`, err);
+            return false;
         }
     }
 
@@ -191,8 +193,27 @@ export class SceneTriggerSends {
         await this.#sendWidgetTriggerAsync('set_edges_visible', { visible });
     }
 
-    async sendSetTimeStepAsync(datasetId: number, step: number): Promise<void> {
-        await this.#sendWidgetTriggerAsync('set_time_step', { datasetId, step });
+    async sendSetTimeStepAsync(datasetId: number, step: number): Promise<boolean> {
+        return await this.#sendWidgetTriggerAsync('set_time_step', { datasetId, step });
+    }
+
+    async sendSimulationTimeInViewAsync(visible: boolean): Promise<void> {
+        await this.#sendWidgetTriggerAsync('set_simulation_time_in_view', { visible });
+    }
+
+    async sendExportAnimationAsync(
+        datasetId: number,
+        exportPath: string,
+        filename: string
+    ): Promise<unknown> {
+        if (this.#triggerSender == null) {
+            throw new Error('Export animation is unavailable without a Trame connection.');
+        }
+        return await this.#triggerSender('export_animation', {
+            datasetId,
+            exportPath,
+            filename,
+        });
     }
 
     /** The keys are `origin` and `normal`, three floats each, as the server's payload model requires. */

@@ -58,6 +58,14 @@ class SetBoundingBoxVisibilityPayload(BaseModel):
     visible: bool
 
 
+class SetSimulationTimeInViewPayload(BaseModel):
+    """Payload of the ``set_simulation_time_in_view`` trigger."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    visible: bool
+
+
 class SetProjectionPayload(BaseModel):
     """Payload of the ``set_projection`` trigger."""
 

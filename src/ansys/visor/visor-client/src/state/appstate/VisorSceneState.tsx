@@ -22,6 +22,7 @@ export default class VisorSceneState {
     private _crossSectionEnabled: boolean | undefined = undefined;
     private _edgesEnabled: boolean | undefined = undefined;
     private _boundingBoxEnabled: boolean | undefined = undefined;
+    private _simulationTimeInViewEnabled: boolean | undefined = undefined;
 
     constructor(state: StateInput<VisorSceneState> = null) {
         this.copy(state, false);
@@ -211,6 +212,21 @@ export default class VisorSceneState {
         }
     }
 
+    get simulationTimeInViewEnabled(): boolean | undefined {
+        return this._simulationTimeInViewEnabled;
+    }
+
+    setSimulationTimeInViewEnabled(val: boolean | undefined, replace = false): void {
+        if (val === undefined) {
+            if (replace) {
+                this._simulationTimeInViewEnabled = val;
+            }
+        } else {
+            ensureBoolean(val, 'val');
+            this._simulationTimeInViewEnabled = val;
+        }
+    }
+
     copy(state: StateInput<VisorSceneState> = null, replace = false): this {
         if (state != null) {
             let data: JsonDict;
@@ -236,6 +252,12 @@ export default class VisorSceneState {
             );
             this.setEdgesEnabled(
                 data.edgesEnabled === undefined ? this._edgesEnabled : data.edgesEnabled,
+                replace
+            );
+            this.setSimulationTimeInViewEnabled(
+                data.simulationTimeInViewEnabled === undefined
+                    ? this._simulationTimeInViewEnabled
+                    : data.simulationTimeInViewEnabled,
                 replace
             );
             // A null orthographicEnabled means no camera record exists yet: not delivered.
@@ -302,6 +324,7 @@ export default class VisorSceneState {
             crossSectionEnabled: this.crossSectionEnabled,
             edgesEnabled: this.edgesEnabled,
             boundingBoxEnabled: this.boundingBoxEnabled,
+            simulationTimeInViewEnabled: this.simulationTimeInViewEnabled,
             // Omitted rather than emitted empty, so that a copy of this state
             // does not read as a delivery of zero variables.
             ...(this._hasVariableStates ? { variableStates } : {}),

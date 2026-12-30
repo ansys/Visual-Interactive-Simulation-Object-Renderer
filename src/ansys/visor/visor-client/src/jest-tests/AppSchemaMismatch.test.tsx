@@ -50,7 +50,7 @@ describe('App schema mismatch', () => {
         render(<App />);
 
         const message = await screen.findByText(
-            'Scene details schema version mismatch: payload is version 3, client expects version 4.'
+            'Scene details schema version mismatch: payload is version 3, client expects version 5.'
         );
 
         expect(message).toBeTruthy();
